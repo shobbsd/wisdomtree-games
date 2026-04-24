@@ -1,6 +1,7 @@
 import { SessionManager } from "./core/session-manager.js";
 import { LeaderboardService } from "./leaderboard/leaderboard-service.js";
 import { InMemoryEventSink } from "./telemetry/event-sink.js";
+export { HttpRoomTransport } from "./transport/http-room-transport.js";
 
 export interface BaselineRuntime {
   sessions: SessionManager;

@@ -1,4 +1,4 @@
-import type { PlayerInput } from "../types.js";
+import type { PlayerInput, PlayerSnapshot, SessionSnapshot, WorldSnapshot } from "../types.js";
 import { LeaderboardService, type RecordMatchResultOutput } from "../leaderboard/leaderboard-service.js";
 import { InMemoryEventSink } from "../telemetry/event-sink.js";
 import { MultiplayerSession } from "./multiplayer-session.js";
@@ -15,11 +15,35 @@ interface CreateRoomInput {
 
 interface JoinRoomOptions {
   spawnHeight?: number;
+  spawnX?: number;
   nowMs: number;
 }
 
 interface CompleteRoomOptions {
   recordedAt: number;
+}
+
+export interface RoomFlowState {
+  phase: "in_round" | "results";
+  world: WorldSnapshot;
+  players: PlayerSnapshot[];
+  hud: {
+    byPlayerId: Record<
+      string,
+      {
+        height: number;
+        rank: number;
+        playersLeft: number;
+        isEliminated: boolean;
+      }
+    >;
+  };
+  standings?: Array<{
+    rank: number;
+    playerId: string;
+    height: number;
+    survivalMs: number;
+  }>;
 }
 
 export class SessionManager {
@@ -61,7 +85,7 @@ export class SessionManager {
     });
   }
 
-  submitInput(sessionId: string, playerId: string, input: PlayerInput): void {
+  submitInput(sessionId: string, playerId: string, input: PlayerInput): ReturnType<MultiplayerSession["submitInput"]> {
     const session = this.requireSession(sessionId);
     const result = session.submitInput(playerId, input);
 
@@ -71,6 +95,8 @@ export class SessionManager {
       sequence: input.sequence,
       result,
     });
+
+    return result;
   }
 
   advanceRoom(sessionId: string, deltaMs: number): void {
@@ -112,6 +138,41 @@ export class SessionManager {
     return result;
   }
 
+  getSnapshot(sessionId: string): SessionSnapshot {
+    return this.requireSession(sessionId).getSnapshot();
+  }
+
+  disconnectPlayer(sessionId: string, playerId: string, nowMs: number): ReturnType<MultiplayerSession["disconnectPlayer"]> {
+    const result = this.requireSession(sessionId).disconnectPlayer(playerId, nowMs);
+
+    this.eventSink.emit("session.lifecycle.player_disconnected", {
+      sessionId,
+      playerId,
+      nowMs,
+      expiresAtMs: result.expiresAtMs,
+    });
+
+    return result;
+  }
+
+  reconnectPlayer(sessionId: string, resumeToken: string, nowMs: number): ReturnType<MultiplayerSession["reconnectPlayer"]> {
+    const result = this.requireSession(sessionId).reconnectPlayer(resumeToken, nowMs);
+
+    this.eventSink.emit("session.lifecycle.player_reconnected", {
+      sessionId,
+      playerId: result.playerId ?? null,
+      connected: result.connected,
+      reason: result.reason ?? null,
+      nowMs,
+    });
+
+    return result;
+  }
+
+  getRoomFlowState(sessionId: string): RoomFlowState {
+    return toRoomFlowState(this.getSnapshot(sessionId));
+  }
+
   private requireSession(sessionId: string): MultiplayerSession {
     const session = this.sessions.get(sessionId);
 
@@ -121,4 +182,50 @@ export class SessionManager {
 
     return session;
   }
+}
+
+function toRoomFlowState(snapshot: SessionSnapshot): RoomFlowState {
+  const rankedPlayers = [...snapshot.players].sort((a, b) => {
+    if (b.height !== a.height) {
+      return b.height - a.height;
+    }
+
+    if (b.survivalMs !== a.survivalMs) {
+      return b.survivalMs - a.survivalMs;
+    }
+
+    return a.playerId.localeCompare(b.playerId);
+  });
+  const playersLeft = snapshot.players.filter((player) => !player.isEliminated).length;
+  const rankByPlayerId = new Map(rankedPlayers.map((player, index) => [player.playerId, index + 1]));
+  const phase = snapshot.players.length > 0 && playersLeft === 0 ? "results" : "in_round";
+
+  return {
+    phase,
+    world: snapshot.world,
+    players: snapshot.players,
+    hud: {
+      byPlayerId: Object.fromEntries(
+        snapshot.players.map((player) => [
+          player.playerId,
+          {
+            height: player.height,
+            rank: rankByPlayerId.get(player.playerId) ?? 1,
+            playersLeft,
+            isEliminated: player.isEliminated,
+          },
+        ]),
+      ),
+    },
+    ...(phase === "results"
+      ? {
+          standings: rankedPlayers.map((player, index) => ({
+            rank: index + 1,
+            playerId: player.playerId,
+            height: player.height,
+            survivalMs: player.survivalMs,
+          })),
+        }
+      : {}),
+  };
 }
