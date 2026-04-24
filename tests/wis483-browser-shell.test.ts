@@ -105,7 +105,7 @@ describe("WIS-483 Phaser browser playable shell", () => {
     }
 
     for (const helper of [
-      "class PhaserSkyScene extends Phaser.Scene",
+      "createPhaserSkySceneClass",
       "createPhaserGame",
       "renderSnapshotToScene",
       "drawCanvasFallbackFrame",
@@ -121,5 +121,9 @@ describe("WIS-483 Phaser browser playable shell", () => {
     ]) {
       expect(html).toContain(helper);
     }
+
+    expect(html).toContain("const PhaserGlobal = window.Phaser");
+    expect(html).toContain("!PhaserGlobal || !PhaserGlobal.Scene");
+    expect(html).toContain('state.rendererMode = "canvas-fallback"');
   });
 });

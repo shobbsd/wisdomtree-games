@@ -319,37 +319,39 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
   const finalPlacement = document.getElementById("final-placement");
   const replayButton = document.getElementById("replay-button");
 
-  class PhaserSkyScene extends Phaser.Scene {
-    constructor() {
-      super("cartoon-sky");
-      this.display = {
-        clouds: [],
-        platforms: new Map(),
-        players: new Map(),
-        nameTags: new Map(),
-        offscreenIndicators: new Map(),
-        water: null,
-        waterWave: null,
-        cameraBottom: 0
-      };
-    }
-
-    create() {
-      this.cameras.main.setBackgroundColor("#68c7ff");
-      this.display.water = this.add.rectangle(360, 690, 760, 100, 0x0284c7, 0.88).setDepth(20);
-      this.display.waterWave = this.add.graphics().setDepth(21);
-      for (let index = 0; index < 6; index += 1) {
-        const cloud = this.add.ellipse(120 + index * 130, 80 + (index % 3) * 58, 96, 34, 0xffffff, 0.55).setDepth(1);
-        this.display.clouds.push(cloud);
+  function createPhaserSkySceneClass(PhaserGlobal) {
+    return class PhaserSkyScene extends PhaserGlobal.Scene {
+      constructor() {
+        super("cartoon-sky");
+        this.display = {
+          clouds: [],
+          platforms: new Map(),
+          players: new Map(),
+          nameTags: new Map(),
+          offscreenIndicators: new Map(),
+          water: null,
+          waterWave: null,
+          cameraBottom: 0
+        };
       }
-      state.phaserScene = this;
-      state.rendererReady = true;
-      state.rendererMode = "phaser";
-    }
 
-    renderSnapshot(flow) {
-      renderSnapshotToScene(this, flow);
-    }
+      create() {
+        this.cameras.main.setBackgroundColor("#68c7ff");
+        this.display.water = this.add.rectangle(360, 690, 760, 100, 0x0284c7, 0.88).setDepth(20);
+        this.display.waterWave = this.add.graphics().setDepth(21);
+        for (let index = 0; index < 6; index += 1) {
+          const cloud = this.add.ellipse(120 + index * 130, 80 + (index % 3) * 58, 96, 34, 0xffffff, 0.55).setDepth(1);
+          this.display.clouds.push(cloud);
+        }
+        state.phaserScene = this;
+        state.rendererReady = true;
+        state.rendererMode = "phaser";
+      }
+
+      renderSnapshot(flow) {
+        renderSnapshotToScene(this, flow);
+      }
+    };
   }
 
   bindKeyboardControls();
@@ -388,18 +390,20 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
   }
 
   function createPhaserGame() {
-    if (state.phaserGame || !window.Phaser || !playfieldCanvas) {
+    const PhaserGlobal = window.Phaser;
+    if (state.phaserGame || !PhaserGlobal || !PhaserGlobal.Scene || !playfieldCanvas) {
+      state.rendererMode = "canvas-fallback";
       return;
     }
 
-    state.phaserGame = new window.Phaser.Game({
-      type: window.Phaser.CANVAS,
+    state.phaserGame = new PhaserGlobal.Game({
+      type: PhaserGlobal.CANVAS,
       canvas: playfieldCanvas,
       width: Number(config.playfield && config.playfield.width) || 720,
       height: Number(config.playfield && config.playfield.height) || 720,
       backgroundColor: "#68c7ff",
       transparent: false,
-      scene: [PhaserSkyScene],
+      scene: [createPhaserSkySceneClass(PhaserGlobal)],
       physics: {
         default: "arcade",
         arcade: { debug: false }
