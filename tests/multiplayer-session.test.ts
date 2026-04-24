@@ -72,4 +72,75 @@ describe("MultiplayerSession", () => {
     expect(lateReconnect.connected).toBe(false);
     expect(lateReconnect.reason).toBe("token_expired");
   });
+
+  it("reflects horizontal steering in platformer snapshots", () => {
+    const session = new MultiplayerSession({
+      sessionId: "room-4",
+      groundStartSpeed: 0,
+      groundAccelerationPerSecond: 0,
+    });
+
+    session.joinPlayer("player-1", { nowMs: 0, spawnHeight: 5, spawnX: 0.5 });
+
+    expect(session.submitInput("player-1", { sequence: 1, thrust: 0, horizontal: 0.75 })).toEqual({
+      accepted: true,
+    });
+
+    session.tick(250);
+
+    const player = session.getSnapshot().players[0];
+
+    expect(player.x).toBeGreaterThan(0.5);
+    expect(player.horizontalVelocity).toBeGreaterThan(0);
+    expect(player.horizontalIntent).toBe(0.75);
+    expect(player.grounded).toBe(false);
+    expect(player.verticalMotion).toBe("falling");
+  });
+
+  it("rejects invalid horizontal input without consuming the sequence", () => {
+    const session = new MultiplayerSession({ sessionId: "room-5" });
+
+    session.joinPlayer("player-1", { nowMs: 0 });
+
+    expect(session.submitInput("player-1", { sequence: 1, thrust: 0, horizontal: 1.5 })).toEqual({
+      accepted: false,
+      reason: "invalid_horizontal",
+    });
+
+    expect(session.submitInput("player-1", { sequence: 1, thrust: 0, horizontal: 0.5 })).toEqual({
+      accepted: true,
+    });
+
+    expect(session.getSnapshot().players[0]?.lastInputSequence).toBe(1);
+  });
+
+  it("auto-bounces from a platform while falling in platformer mode", () => {
+    const session = new MultiplayerSession({
+      sessionId: "room-6",
+      groundStartSpeed: 0,
+      groundAccelerationPerSecond: 0,
+    });
+
+    const platform = session.getSnapshot().world.platforms[0];
+
+    session.joinPlayer("player-1", {
+      nowMs: 0,
+      spawnHeight: platform.height + 0.02,
+      spawnX: platform.centerX,
+    });
+
+    expect(session.submitInput("player-1", { sequence: 1, thrust: 0, jumpPressed: true })).toEqual({
+      accepted: true,
+    });
+
+    session.tick(250);
+
+    const player = session.getSnapshot().players[0];
+
+    expect(player.velocity).toBeGreaterThan(0);
+    expect(player.height).toBeGreaterThan(platform.height);
+    expect(player.lastPlatformId).toBe(platform.id);
+    expect(player.lastBounceAtMs).toBe(250);
+    expect(player.verticalMotion).toBe("jumping");
+  });
 });

@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 
-import type { PlayerInput, PlayerSnapshot, SessionSnapshot } from "../types.js";
+import type { PlatformSnapshot, PlayerInput, PlayerSnapshot, PlayerVerticalMotion, SessionSnapshot } from "../types.js";
+
+const WORLD_MIN_X = 0;
+const WORLD_MAX_X = 1;
+const PLATFORM_VERTICAL_SPACING = 0.9;
+const PLATFORM_BASE_HEIGHT = 0.75;
+const PLATFORM_HALF_WIDTH = 0.14;
+const VISIBLE_PLATFORM_PADDING = 8;
+const HORIZONTAL_SPEED_PER_SECOND = 0.8;
+const PLATFORM_BOUNCE_VELOCITY = 3.2;
 
 interface MultiplayerSessionOptions {
   sessionId: string;
@@ -14,16 +23,27 @@ interface MultiplayerSessionOptions {
 
 interface JoinPlayerOptions {
   spawnHeight?: number;
+  spawnX?: number;
   nowMs: number;
 }
 
 interface PlayerState {
   playerId: string;
+  x: number;
   height: number;
   velocity: number;
+  horizontalVelocity: number;
+  horizontalIntent: number;
+  jumpPressed: boolean;
+  platformingEnabled: boolean;
   thrust: number;
   connected: boolean;
   isEliminated: boolean;
+  grounded: boolean;
+  verticalMotion: PlayerVerticalMotion;
+  lastPlatformId: string | null;
+  lastBounceAtMs: number | null;
+  eliminationReason: "ground" | "disconnected" | null;
   lastInputSequence: number;
   survivalMs: number;
   disconnectExpiresAtMs: number | null;
@@ -44,7 +64,17 @@ interface ReconnectResult {
 
 type SubmitInputResult =
   | { accepted: true }
-  | { accepted: false; reason: "stale" | "out_of_order" | "missing_player" | "disconnected" | "eliminated" };
+  | {
+      accepted: false;
+      reason:
+        | "stale"
+        | "out_of_order"
+        | "missing_player"
+        | "disconnected"
+        | "eliminated"
+        | "invalid_horizontal"
+        | "invalid_jump_pressed";
+    };
 
 export class MultiplayerSession {
   readonly sessionId: string;
@@ -64,6 +94,8 @@ export class MultiplayerSession {
   private tokenCounter = 0;
 
   private tickCount = 0;
+
+  private elapsedMs = 0;
 
   private groundHeight = 0;
 
@@ -86,11 +118,21 @@ export class MultiplayerSession {
 
     const state: PlayerState = {
       playerId,
+      x: clamp(options.spawnX ?? 0.5, WORLD_MIN_X, WORLD_MAX_X),
       height: options.spawnHeight ?? 5,
       velocity: 0,
+      horizontalVelocity: 0,
+      horizontalIntent: 0,
+      jumpPressed: false,
+      platformingEnabled: false,
       thrust: 0,
       connected: true,
       isEliminated: false,
+      grounded: false,
+      verticalMotion: "falling",
+      lastPlatformId: null,
+      lastBounceAtMs: null,
+      eliminationReason: null,
       lastInputSequence: 0,
       survivalMs: 0,
       disconnectExpiresAtMs: null,
@@ -126,6 +168,9 @@ export class MultiplayerSession {
       }
 
       if (player.disconnectExpiresAtMs !== null && nowMs > player.disconnectExpiresAtMs) {
+        player.isEliminated = true;
+        player.connected = false;
+        player.eliminationReason = "disconnected";
         player.resumeToken = null;
         player.disconnectExpiresAtMs = null;
 
@@ -175,8 +220,28 @@ export class MultiplayerSession {
       return { accepted: false, reason: "out_of_order" };
     }
 
+    if (input.horizontal !== undefined && (!Number.isFinite(input.horizontal) || input.horizontal < -1 || input.horizontal > 1)) {
+      return { accepted: false, reason: "invalid_horizontal" };
+    }
+
+    if (input.jumpPressed !== undefined && typeof input.jumpPressed !== "boolean") {
+      return { accepted: false, reason: "invalid_jump_pressed" };
+    }
+
     player.lastInputSequence = input.sequence;
     player.thrust = clamp(input.thrust, -1, 1);
+
+    if (input.horizontal !== undefined || input.jumpPressed !== undefined) {
+      player.platformingEnabled = true;
+    }
+
+    if (input.horizontal !== undefined) {
+      player.horizontalIntent = input.horizontal;
+    }
+
+    if (input.jumpPressed !== undefined) {
+      player.jumpPressed = input.jumpPressed;
+    }
 
     return { accepted: true };
   }
@@ -189,6 +254,7 @@ export class MultiplayerSession {
     const deltaSeconds = deltaMs / 1000;
 
     this.tickCount += 1;
+    this.elapsedMs += deltaMs;
     this.groundRiseSpeed = Math.min(
       this.groundMaxSpeed,
       this.groundRiseSpeed + this.groundAccelerationPerSecond * deltaSeconds,
@@ -200,11 +266,33 @@ export class MultiplayerSession {
         continue;
       }
 
-      const thrustAcceleration = player.connected ? player.thrust * this.thrustForcePerSecond : 0;
-      const acceleration = thrustAcceleration - this.gravityPerSecond;
+      if (player.disconnectExpiresAtMs !== null && this.elapsedMs > player.disconnectExpiresAtMs) {
+        player.isEliminated = true;
+        player.connected = false;
+        player.eliminationReason = "disconnected";
+        continue;
+      }
 
-      player.velocity += acceleration * deltaSeconds;
-      player.height += player.velocity * deltaSeconds;
+      const previousHeight = player.height;
+
+      if (player.platformingEnabled) {
+        player.horizontalVelocity = player.connected ? player.horizontalIntent * HORIZONTAL_SPEED_PER_SECOND : 0;
+        player.x = wrapUnit(player.x + player.horizontalVelocity * deltaSeconds);
+        player.velocity -= this.gravityPerSecond * deltaSeconds;
+        player.height += player.velocity * deltaSeconds;
+
+        this.applyPlatformBounce(player, previousHeight);
+      } else {
+        const thrustAcceleration = player.connected ? player.thrust * this.thrustForcePerSecond : 0;
+        const acceleration = thrustAcceleration - this.gravityPerSecond;
+
+        player.velocity += acceleration * deltaSeconds;
+        player.height += player.velocity * deltaSeconds;
+      }
+
+      player.grounded = false;
+      player.verticalMotion = player.velocity > 0 ? "jumping" : "falling";
+
       player.survivalMs += deltaMs;
 
       if (player.height <= this.groundHeight) {
@@ -212,6 +300,9 @@ export class MultiplayerSession {
         player.velocity = 0;
         player.isEliminated = true;
         player.connected = false;
+        player.grounded = true;
+        player.verticalMotion = "grounded";
+        player.eliminationReason = "ground";
       }
     }
 
@@ -219,6 +310,7 @@ export class MultiplayerSession {
   }
 
   getSnapshot(): SessionSnapshot {
+    const platforms = this.getVisiblePlatforms();
     const players = [...this.players.values()]
       .map((player) => this.toPlayerSnapshot(player))
       .sort((a, b) => a.playerId.localeCompare(b.playerId));
@@ -229,12 +321,22 @@ export class MultiplayerSession {
           tick: this.tickCount,
           groundHeight: round(this.groundHeight),
           groundRiseSpeed: round(this.groundRiseSpeed),
+          platforms,
           players: players.map((player) => ({
             playerId: player.playerId,
+            x: round(player.x),
             height: round(player.height),
             velocity: round(player.velocity),
+            horizontalVelocity: round(player.horizontalVelocity),
+            horizontalIntent: round(player.horizontalIntent),
             connected: player.connected,
             isEliminated: player.isEliminated,
+            grounded: player.grounded,
+            verticalMotion: player.verticalMotion,
+            lastPlatformId: player.lastPlatformId,
+            lastBounceAtMs: player.lastBounceAtMs,
+            reconnectExpiresAtMs: player.reconnectExpiresAtMs,
+            eliminationReason: player.eliminationReason,
             seq: player.lastInputSequence,
           })),
         }),
@@ -247,6 +349,7 @@ export class MultiplayerSession {
         tick: this.tickCount,
         groundHeight: round(this.groundHeight),
         groundRiseSpeed: round(this.groundRiseSpeed),
+        platforms,
         stateHash: stateHash.slice(0, 16),
       },
       players,
@@ -266,13 +369,67 @@ export class MultiplayerSession {
   private toPlayerSnapshot(player: PlayerState): PlayerSnapshot {
     return {
       playerId: player.playerId,
+      x: round(player.x),
       height: round(player.height),
       velocity: round(player.velocity),
+      horizontalVelocity: round(player.horizontalVelocity),
+      horizontalIntent: round(player.horizontalIntent),
       connected: player.connected,
       isEliminated: player.isEliminated,
+      grounded: player.grounded,
+      verticalMotion: player.verticalMotion,
+      lastPlatformId: player.lastPlatformId,
+      lastBounceAtMs: player.lastBounceAtMs,
+      reconnectExpiresAtMs: player.disconnectExpiresAtMs,
+      eliminationReason: player.eliminationReason,
       lastInputSequence: player.lastInputSequence,
       survivalMs: player.survivalMs,
     };
+  }
+
+  private applyPlatformBounce(player: PlayerState, previousHeight: number): void {
+    if (player.velocity >= 0) {
+      return;
+    }
+
+    for (const platform of this.getVisiblePlatforms()) {
+      if (previousHeight < platform.height || player.height > platform.height) {
+        continue;
+      }
+
+      if (!isOnPlatform(player.x, platform)) {
+        continue;
+      }
+
+      player.height = platform.height + 0.001;
+      player.velocity = PLATFORM_BOUNCE_VELOCITY;
+      player.lastPlatformId = platform.id;
+      player.lastBounceAtMs = this.elapsedMs;
+      player.grounded = false;
+      player.verticalMotion = "jumping";
+      return;
+    }
+  }
+
+  private getVisiblePlatforms(): PlatformSnapshot[] {
+    const highestPlayer = Math.max(
+      this.groundHeight + VISIBLE_PLATFORM_PADDING,
+      ...[...this.players.values()].map((player) => player.height + VISIBLE_PLATFORM_PADDING),
+    );
+    const firstIndex = Math.max(0, Math.floor((this.groundHeight - PLATFORM_BASE_HEIGHT) / PLATFORM_VERTICAL_SPACING));
+    const lastIndex = Math.ceil((highestPlayer - PLATFORM_BASE_HEIGHT) / PLATFORM_VERTICAL_SPACING);
+    const platforms: PlatformSnapshot[] = [];
+
+    for (let index = firstIndex; index <= lastIndex; index += 1) {
+      platforms.push({
+        id: `platform-${index}`,
+        height: round(PLATFORM_BASE_HEIGHT + index * PLATFORM_VERTICAL_SPACING),
+        centerX: round(platformCenterX(index)),
+        halfWidth: PLATFORM_HALF_WIDTH,
+      });
+    }
+
+    return platforms;
   }
 }
 
@@ -282,4 +439,25 @@ function clamp(value: number, min: number, max: number): number {
 
 function round(value: number): number {
   return Number(value.toFixed(6));
+}
+
+function wrapUnit(value: number): number {
+  if (value < WORLD_MIN_X) {
+    return WORLD_MAX_X - ((WORLD_MIN_X - value) % WORLD_MAX_X);
+  }
+
+  if (value > WORLD_MAX_X) {
+    return value % WORLD_MAX_X;
+  }
+
+  return value;
+}
+
+function platformCenterX(index: number): number {
+  const normalized = (Math.sin(index * 12.9898 + 78.233) * 43758.5453) % 1;
+  return 0.18 + Math.abs(normalized) * 0.64;
+}
+
+function isOnPlatform(x: number, platform: PlatformSnapshot): boolean {
+  return x >= platform.centerX - platform.halfWidth && x <= platform.centerX + platform.halfWidth;
 }
