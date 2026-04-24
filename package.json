@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx src/index.ts",
+    "play:browser": "tsx src/playable/browser-playable.ts",
     "build": "tsc --project tsconfig.json",
     "test": "vitest run"
   },
@@ -13,5 +14,8 @@
     "tsx": "^4.19.2",
     "typescript": "^5.8.2",
     "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "phaser": "^4.0.0"
   }
 }

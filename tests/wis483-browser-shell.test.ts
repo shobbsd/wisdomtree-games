@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  resolveDirectionalControlIntent,
+  renderBrowserPlayableHtml,
+  type BrowserControlState,
+} from "../src/playable/browser-shell";
+
+function controlState(overrides: Partial<BrowserControlState> = {}): BrowserControlState {
+  return {
+    keyboardLeftActive: false,
+    keyboardRightActive: false,
+    keyboardJumpActive: false,
+    keyboardDropActive: false,
+    ...overrides,
+  };
+}
+
+describe("WIS-483 Phaser browser playable shell", () => {
+  it("resolves laptop directional intent with jumpPressed", () => {
+    expect(resolveDirectionalControlIntent(controlState())).toEqual({
+      thrust: 0,
+      horizontal: 0,
+      jumpPressed: false,
+    });
+    expect(resolveDirectionalControlIntent(controlState({ keyboardLeftActive: true }))).toEqual({
+      thrust: 0,
+      horizontal: -1,
+      jumpPressed: false,
+    });
+    expect(resolveDirectionalControlIntent(controlState({ keyboardRightActive: true }))).toEqual({
+      thrust: 0,
+      horizontal: 1,
+      jumpPressed: false,
+    });
+    expect(
+      resolveDirectionalControlIntent(
+        controlState({
+          keyboardLeftActive: true,
+          keyboardRightActive: true,
+          keyboardJumpActive: true,
+        }),
+      ),
+    ).toEqual({
+      thrust: 0,
+      horizontal: 0,
+      jumpPressed: true,
+    });
+    expect(resolveDirectionalControlIntent(controlState({ keyboardDropActive: true }))).toEqual({
+      thrust: -0.5,
+      horizontal: 0,
+      jumpPressed: false,
+    });
+  });
+
+  it("renders Phaser runtime/config hooks and laptop-only shell controls", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "cartoon-sky-room",
+      transportBaseUrl: "http://127.0.0.1:7777",
+      tickMs: 120,
+      maxTicks: 220,
+    });
+
+    expect(html).toContain('class="game-shell cartoon-sky"');
+    expect(html).toContain('id="game-root"');
+    expect(html).toContain('id="playfield-canvas"');
+    expect(html).toContain('id="hud-overlay"');
+    expect(html).toContain('id="connection-overlay"');
+    expect(html).toContain('id="control-state-strip"');
+    expect(html).toContain('id="key-left"');
+    expect(html).toContain('id="key-jump"');
+    expect(html).toContain('id="key-right"');
+    expect(html).toContain('id="elim-overlay"');
+    expect(html).toContain('id="results-overlay"');
+    expect(html).toContain('id="phaser-runtime" src="/vendor/phaser.min.js"');
+    expect(html).toContain("window.__BROWSER_PLAYABLE_CONFIG__");
+    expect(html).toContain('"renderer":{"engine":"phaser","vendorPath":"/vendor/phaser.min.js"}');
+    expect(html).toContain('"roomId":"cartoon-sky-room"');
+    expect(html).toContain('"transportBaseUrl":"http://127.0.0.1:7777"');
+    expect(html).toContain('"tickMs":120');
+    expect(html).toContain('"maxTicks":220');
+    expect(html).toContain('"playfield":{"width":720,"height":720}');
+    expect(html).toContain('"humanPlayerId":"you"');
+    expect(html).toContain('"botPlayerId":"bot"');
+
+    expect(html).not.toContain("touch-controls");
+    expect(html).not.toContain("touchMode");
+    expect(html).not.toContain("surface-toggle");
+    expect(html).not.toContain("surface mode");
+    expect(html).not.toContain("<table");
+  });
+
+  it("embeds authoritative transport route strings and renderer helper names", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "route-room",
+      transportBaseUrl: "http://127.0.0.1:8888",
+      tickMs: 100,
+      maxTicks: 300,
+    });
+
+    for (const route of ["/v1/rooms", "/players", "/input", "/advance", "/complete", "/flow-state"]) {
+      expect(html).toContain(route);
+    }
+
+    for (const helper of [
+      "class PhaserSkyScene extends Phaser.Scene",
+      "createPhaserGame",
+      "renderSnapshotToScene",
+      "drawCanvasFallbackFrame",
+      "renderSkyParallax",
+      "renderGrassPlatforms",
+      "renderWaterHazard",
+      "renderMultiplayerPlayers",
+      "renderOffscreenIndicator",
+      "applyPlayerMotionPose",
+      "getPlayerTint",
+      "drawNameTag",
+      "renderCompactHud",
+    ]) {
+      expect(html).toContain(helper);
+    }
+  });
+});
