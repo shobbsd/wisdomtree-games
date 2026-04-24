@@ -184,4 +184,27 @@ describe("MultiplayerSession", () => {
     expect(thrustNeutral.getSnapshot().world.stateHash).not.toBe(thrustPositive.getSnapshot().world.stateHash);
     expect(legacyMode.getSnapshot().world.stateHash).not.toBe(platformerMode.getSnapshot().world.stateHash);
   });
+
+  it("keeps state hashes deterministic across absolute disconnect times", () => {
+    const earlyClock = new MultiplayerSession({ sessionId: "room-9", reconnectGraceMs: 500 });
+    const lateClock = new MultiplayerSession({ sessionId: "room-9", reconnectGraceMs: 500 });
+
+    earlyClock.joinPlayer("player-1", { nowMs: 0 });
+    lateClock.joinPlayer("player-1", { nowMs: 10_000 });
+
+    earlyClock.disconnectPlayer("player-1", 1_000);
+    lateClock.disconnectPlayer("player-1", 11_000);
+
+    const earlySnapshot = earlyClock.getSnapshot();
+    const lateSnapshot = lateClock.getSnapshot();
+
+    expect(earlySnapshot.players[0]?.reconnectExpiresAtMs).not.toBe(lateSnapshot.players[0]?.reconnectExpiresAtMs);
+    expect(earlySnapshot.world.stateHash).toBe(lateSnapshot.world.stateHash);
+
+    earlyClock.tick(501);
+    lateClock.tick(501);
+
+    expect(earlyClock.getSnapshot().players[0]?.eliminationReason).toBe("disconnected");
+    expect(lateClock.getSnapshot().players[0]?.eliminationReason).toBe("disconnected");
+  });
 });

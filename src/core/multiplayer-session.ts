@@ -345,7 +345,6 @@ export class MultiplayerSession {
             verticalMotion: player.verticalMotion,
             lastPlatformId: player.lastPlatformId,
             lastBounceAtMs: player.lastBounceAtMs,
-            reconnectExpiresAtMs: player.disconnectExpiresAtMs,
             disconnectExpiresAtSessionMs: player.disconnectExpiresAtSessionMs,
             eliminationReason: player.eliminationReason,
             seq: player.lastInputSequence,
