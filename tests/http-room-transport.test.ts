@@ -3,16 +3,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createBaselineRuntime, HttpRoomTransport } from "../src/index";
 
 describe("HttpRoomTransport", () => {
-  let transport: HttpRoomTransport | null = null;
+  const transports: HttpRoomTransport[] = [];
 
   afterEach(async () => {
-    await transport?.stop();
-    transport = null;
+    await Promise.all(transports.splice(0).map((transport) => transport.stop()));
   });
 
   it("creates a room, joins a spawned player, accepts platformer input, advances, and exposes flow state", async () => {
     const runtime = createBaselineRuntime();
-    transport = new HttpRoomTransport({ sessions: runtime.sessions });
+    const transport = track(new HttpRoomTransport({ sessions: runtime.sessions }));
     await transport.start();
 
     const created = await postJson(`${transport.baseUrl}/v1/rooms`, {
@@ -97,7 +96,7 @@ describe("HttpRoomTransport", () => {
 
   it("returns JSON errors for known room failures", async () => {
     const runtime = createBaselineRuntime();
-    transport = new HttpRoomTransport({ sessions: runtime.sessions });
+    const transport = track(new HttpRoomTransport({ sessions: runtime.sessions }));
     await transport.start();
 
     const response = await postJson(`${transport.baseUrl}/v1/rooms/missing/input`, {
@@ -112,7 +111,102 @@ describe("HttpRoomTransport", () => {
       message: "Session missing not found",
     });
   });
+
+  it.each([
+    ["horizontal", { horizontal: "1" }],
+    ["jumpPressed", { jumpPressed: "true" }],
+    ["thrust", { thrust: "bad" }],
+  ])("rejects malformed optional %s input without consuming the sequence", async (_field, malformedField) => {
+    const runtime = createBaselineRuntime();
+    const transport = track(new HttpRoomTransport({ sessions: runtime.sessions }));
+    await transport.start();
+    await createRoomWithPlayer(transport.baseUrl);
+
+    const malformed = await postJson(`${transport.baseUrl}/v1/rooms/room-http-validated/input`, {
+      playerId: "player-a",
+      sequence: 1,
+      thrust: 0,
+      ...malformedField,
+    });
+
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.error).toBe("invalid_request");
+
+    const retry = await postJson(`${transport.baseUrl}/v1/rooms/room-http-validated/input`, {
+      playerId: "player-a",
+      sequence: 1,
+      thrust: 0,
+      horizontal: 0,
+      jumpPressed: false,
+    });
+
+    expect(retry.status).toBe(200);
+    expect(retry.body.input).toEqual({ accepted: true });
+  });
+
+  it("returns 404 for input from an unknown player in an existing room", async () => {
+    const runtime = createBaselineRuntime();
+    const transport = track(new HttpRoomTransport({ sessions: runtime.sessions }));
+    await transport.start();
+
+    await postJson(`${transport.baseUrl}/v1/rooms`, {
+      roomId: "room-http-unknown-player",
+      nowMs: 100,
+    });
+
+    const response = await postJson(`${transport.baseUrl}/v1/rooms/room-http-unknown-player/input`, {
+      playerId: "missing-player",
+      sequence: 1,
+      thrust: 0,
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({
+      error: "missing_player",
+      input: {
+        accepted: false,
+        reason: "missing_player",
+      },
+    });
+  });
+
+  it("clears failed listen state so start can be retried after the port is released", async () => {
+    const firstRuntime = createBaselineRuntime();
+    const first = track(new HttpRoomTransport({ sessions: firstRuntime.sessions }));
+    await first.start();
+    const port = Number(new URL(first.baseUrl).port);
+
+    const secondRuntime = createBaselineRuntime();
+    const second = track(new HttpRoomTransport({ sessions: secondRuntime.sessions, port }));
+
+    await expect(second.start()).rejects.toMatchObject({ code: "EADDRINUSE" });
+    await second.stop();
+    await first.stop();
+
+    await second.start();
+
+    const health = await fetch(`${second.baseUrl}/health`);
+    expect(health.status).toBe(200);
+  });
+
+  function track(transport: HttpRoomTransport): HttpRoomTransport {
+    transports.push(transport);
+    return transport;
+  }
 });
+
+async function createRoomWithPlayer(baseUrl: string): Promise<void> {
+  await postJson(`${baseUrl}/v1/rooms`, {
+    roomId: "room-http-validated",
+    nowMs: 100,
+  });
+  await postJson(`${baseUrl}/v1/rooms/room-http-validated/players`, {
+    playerId: "player-a",
+    spawnHeight: 4,
+    spawnX: 0.25,
+    nowMs: 125,
+  });
+}
 
 async function postJson(url: string, body: unknown): Promise<{ status: number; body: any }> {
   const response = await fetch(url, {

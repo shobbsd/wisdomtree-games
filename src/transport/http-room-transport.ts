@@ -44,16 +44,37 @@ export class HttpRoomTransport {
       return;
     }
 
-    this.server = createServer((request, response) => {
+    const server = createServer((request, response) => {
       void this.handleRequest(request, response);
     });
 
-    await new Promise<void>((resolve, reject) => {
-      this.server?.once("error", reject);
-      this.server?.listen(this.port, this.host, resolve);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = (): void => {
+          server.off("error", onError);
+          server.off("listening", onListening);
+        };
+        const onError = (error: Error): void => {
+          cleanup();
+          reject(error);
+        };
+        const onListening = (): void => {
+          cleanup();
+          resolve();
+        };
 
-    const address = this.server.address() as AddressInfo;
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(this.port, this.host);
+      });
+    } catch (error) {
+      this.server = null;
+      this.currentBaseUrl = null;
+      throw error;
+    }
+
+    this.server = server;
+    const address = server.address() as AddressInfo;
     this.currentBaseUrl = `http://${this.host}:${address.port}`;
   }
 
@@ -182,14 +203,14 @@ export class HttpRoomTransport {
     const sequence = requiredNumberField(body, "sequence");
     const input: PlayerInput = {
       sequence,
-      thrust: numberField(body, "thrust") ?? 0,
-      horizontal: numberField(body, "horizontal"),
-      jumpPressed: booleanField(body, "jumpPressed"),
+      thrust: optionalNumberField(body, "thrust") ?? 0,
+      horizontal: optionalNumberField(body, "horizontal"),
+      jumpPressed: optionalBooleanField(body, "jumpPressed"),
     };
     const result = this.sessions.submitInput(roomId, playerId, input);
 
     if (!result.accepted) {
-      respondJson(response, result.reason.startsWith("invalid_") ? 400 : 409, {
+      respondJson(response, statusForRejectedInput(result.reason), {
         error: result.reason,
         input: result,
       });
@@ -349,9 +370,44 @@ function requiredNumberField(body: JsonRecord, key: string): number {
   return value;
 }
 
-function booleanField(body: JsonRecord, key: string): boolean | undefined {
+function optionalNumberField(body: JsonRecord, key: string): number | undefined {
+  if (!Object.hasOwn(body, key)) {
+    return undefined;
+  }
+
+  const value = numberField(body, key);
+
+  if (value === undefined) {
+    throw new HttpError(400, "invalid_request", `${key} must be a finite number`);
+  }
+
+  return value;
+}
+
+function optionalBooleanField(body: JsonRecord, key: string): boolean | undefined {
+  if (!Object.hasOwn(body, key)) {
+    return undefined;
+  }
+
   const value = body[key];
-  return typeof value === "boolean" ? value : undefined;
+
+  if (typeof value !== "boolean") {
+    throw new HttpError(400, "invalid_request", `${key} must be a boolean`);
+  }
+
+  return value;
+}
+
+function statusForRejectedInput(reason: string): number {
+  if (reason === "missing_player") {
+    return 404;
+  }
+
+  if (reason.startsWith("invalid_")) {
+    return 400;
+  }
+
+  return 409;
 }
 
 function isJsonRecord(value: unknown): value is JsonRecord {
