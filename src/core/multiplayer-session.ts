@@ -47,6 +47,7 @@ interface PlayerState {
   lastInputSequence: number;
   survivalMs: number;
   disconnectExpiresAtMs: number | null;
+  disconnectExpiresAtSessionMs: number | null;
   resumeToken: string | null;
 }
 
@@ -136,6 +137,7 @@ export class MultiplayerSession {
       lastInputSequence: 0,
       survivalMs: 0,
       disconnectExpiresAtMs: null,
+      disconnectExpiresAtSessionMs: null,
       resumeToken: null,
     };
 
@@ -152,6 +154,7 @@ export class MultiplayerSession {
 
     player.connected = false;
     player.disconnectExpiresAtMs = expiresAtMs;
+    player.disconnectExpiresAtSessionMs = this.elapsedMs + this.reconnectGraceMs;
     player.resumeToken = resumeToken;
 
     return {
@@ -173,6 +176,7 @@ export class MultiplayerSession {
         player.eliminationReason = "disconnected";
         player.resumeToken = null;
         player.disconnectExpiresAtMs = null;
+        player.disconnectExpiresAtSessionMs = null;
 
         return {
           connected: false,
@@ -184,6 +188,7 @@ export class MultiplayerSession {
       player.connected = true;
       player.resumeToken = null;
       player.disconnectExpiresAtMs = null;
+      player.disconnectExpiresAtSessionMs = null;
 
       return {
         connected: true,
@@ -266,10 +271,13 @@ export class MultiplayerSession {
         continue;
       }
 
-      if (player.disconnectExpiresAtMs !== null && this.elapsedMs > player.disconnectExpiresAtMs) {
+      if (player.disconnectExpiresAtSessionMs !== null && this.elapsedMs > player.disconnectExpiresAtSessionMs) {
         player.isEliminated = true;
         player.connected = false;
         player.eliminationReason = "disconnected";
+        player.disconnectExpiresAtMs = null;
+        player.disconnectExpiresAtSessionMs = null;
+        player.resumeToken = null;
         continue;
       }
 
@@ -311,9 +319,8 @@ export class MultiplayerSession {
 
   getSnapshot(): SessionSnapshot {
     const platforms = this.getVisiblePlatforms();
-    const players = [...this.players.values()]
-      .map((player) => this.toPlayerSnapshot(player))
-      .sort((a, b) => a.playerId.localeCompare(b.playerId));
+    const playerStates = [...this.players.values()].sort((a, b) => a.playerId.localeCompare(b.playerId));
+    const players = playerStates.map((player) => this.toPlayerSnapshot(player));
 
     const stateHash = createHash("sha256")
       .update(
@@ -322,20 +329,24 @@ export class MultiplayerSession {
           groundHeight: round(this.groundHeight),
           groundRiseSpeed: round(this.groundRiseSpeed),
           platforms,
-          players: players.map((player) => ({
+          players: playerStates.map((player) => ({
             playerId: player.playerId,
             x: round(player.x),
             height: round(player.height),
             velocity: round(player.velocity),
             horizontalVelocity: round(player.horizontalVelocity),
             horizontalIntent: round(player.horizontalIntent),
+            jumpPressed: player.jumpPressed,
+            platformingEnabled: player.platformingEnabled,
+            thrust: round(player.thrust),
             connected: player.connected,
             isEliminated: player.isEliminated,
             grounded: player.grounded,
             verticalMotion: player.verticalMotion,
             lastPlatformId: player.lastPlatformId,
             lastBounceAtMs: player.lastBounceAtMs,
-            reconnectExpiresAtMs: player.reconnectExpiresAtMs,
+            reconnectExpiresAtMs: player.disconnectExpiresAtMs,
+            disconnectExpiresAtSessionMs: player.disconnectExpiresAtSessionMs,
             eliminationReason: player.eliminationReason,
             seq: player.lastInputSequence,
           })),

@@ -143,4 +143,45 @@ describe("MultiplayerSession", () => {
     expect(player.lastBounceAtMs).toBe(250);
     expect(player.verticalMotion).toBe("jumping");
   });
+
+  it("expires disconnected players using session time before ground elimination", () => {
+    const session = new MultiplayerSession({
+      sessionId: "room-7",
+      reconnectGraceMs: 500,
+      groundStartSpeed: 10,
+      groundAccelerationPerSecond: 0,
+    });
+
+    session.joinPlayer("player-1", { nowMs: 1_000, spawnHeight: 1 });
+    session.disconnectPlayer("player-1", 1_000);
+
+    session.tick(600);
+
+    const player = session.getSnapshot().players[0];
+
+    expect(player.isEliminated).toBe(true);
+    expect(player.connected).toBe(false);
+    expect(player.eliminationReason).toBe("disconnected");
+    expect(player.grounded).toBe(false);
+  });
+
+  it("hashes future-simulation-relevant thrust and platforming mode", () => {
+    const thrustNeutral = new MultiplayerSession({ sessionId: "room-8" });
+    const thrustPositive = new MultiplayerSession({ sessionId: "room-8" });
+    const legacyMode = new MultiplayerSession({ sessionId: "room-8" });
+    const platformerMode = new MultiplayerSession({ sessionId: "room-8" });
+
+    thrustNeutral.joinPlayer("player-1", { nowMs: 0 });
+    thrustPositive.joinPlayer("player-1", { nowMs: 0 });
+    legacyMode.joinPlayer("player-1", { nowMs: 0 });
+    platformerMode.joinPlayer("player-1", { nowMs: 0 });
+
+    thrustNeutral.submitInput("player-1", { sequence: 1, thrust: 0 });
+    thrustPositive.submitInput("player-1", { sequence: 1, thrust: 1 });
+    legacyMode.submitInput("player-1", { sequence: 1, thrust: 0 });
+    platformerMode.submitInput("player-1", { sequence: 1, thrust: 0, horizontal: 0 });
+
+    expect(thrustNeutral.getSnapshot().world.stateHash).not.toBe(thrustPositive.getSnapshot().world.stateHash);
+    expect(legacyMode.getSnapshot().world.stateHash).not.toBe(platformerMode.getSnapshot().world.stateHash);
+  });
 });
