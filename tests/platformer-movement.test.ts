@@ -95,6 +95,70 @@ describe("platformer movement", () => {
     expect(result.didJump).toBe(true);
   });
 
+  it("does not auto-jump on landing from an expired jump buffer", () => {
+    const result = stepPlatformerMovement({
+      config,
+      deltaMs: 120,
+      nowMs: 1_000,
+      platforms: [platform({ id: "platform-expired-buffer", height: 2, centerX: 0.5, halfWidth: 0.18 })],
+      state: player({
+        height: 2.18,
+        velocity: -1.4,
+        x: 0.5,
+        grounded: false,
+        jumpHeld: true,
+        lastGroundedAtMs: null,
+        lastJumpPressedAtMs: 850,
+      }),
+    });
+
+    expect(result.height).toBe(2);
+    expect(result.velocity).toBe(0);
+    expect(result.grounded).toBe(true);
+    expect(result.didJump).toBe(false);
+    expect(result.lastJumpPressedAtMs).toBe(null);
+  });
+
+  it("refreshes a later jump press after an expired buffer and uses it on landing", () => {
+    const refreshed = stepPlatformerMovement({
+      config,
+      deltaMs: 16,
+      nowMs: 1_000,
+      platforms: [],
+      state: player({
+        height: 2.18,
+        velocity: -0.2,
+        x: 0.5,
+        grounded: false,
+        jumpPressed: true,
+        jumpHeld: true,
+        lastGroundedAtMs: null,
+        lastJumpPressedAtMs: 850,
+      }),
+    });
+
+    expect(refreshed.didJump).toBe(false);
+    expect(refreshed.lastJumpPressedAtMs).toBe(1_000);
+
+    const landed = stepPlatformerMovement({
+      config,
+      deltaMs: 120,
+      nowMs: 1_050,
+      platforms: [platform({ id: "platform-refreshed-buffer", height: 2, centerX: 0.5, halfWidth: 0.18 })],
+      state: {
+        ...refreshed,
+        jumpPressed: false,
+        jumpHeld: true,
+      },
+    });
+
+    expect(landed.height).toBe(2);
+    expect(landed.velocity).toBe(config.jumpVelocity);
+    expect(landed.grounded).toBe(false);
+    expect(landed.didJump).toBe(true);
+    expect(landed.lastJumpPressedAtMs).toBe(null);
+  });
+
   it("allows coyote jump shortly after walking off a platform", () => {
     const result = stepPlatformerMovement({
       config,
@@ -118,6 +182,68 @@ describe("platformer movement", () => {
     expect(result.grounded).toBe(false);
     expect(result.verticalMotion).toBe("jumping");
     expect(result.didJump).toBe(true);
+  });
+
+  it("does not coyote jump after the coyote window expires", () => {
+    const result = stepPlatformerMovement({
+      config,
+      deltaMs: 16,
+      nowMs: 1_100,
+      platforms: [],
+      state: player({
+        height: 2,
+        velocity: 0,
+        x: 0.86,
+        grounded: false,
+        jumpPressed: true,
+        jumpHeld: true,
+        lastGroundedAtMs: 1_000,
+        lastJumpPressedAtMs: null,
+        lastPlatformId: "platform-old",
+      }),
+    });
+
+    expect(result.didJump).toBe(false);
+    expect(result.velocity).toBeLessThanOrEqual(0);
+    expect(result.verticalMotion).toBe("falling");
+  });
+
+  it("does not allow a second coyote jump from the same grounded timestamp", () => {
+    const firstJump = stepPlatformerMovement({
+      config,
+      deltaMs: 16,
+      nowMs: 1_050,
+      platforms: [],
+      state: player({
+        height: 2,
+        velocity: 0,
+        x: 0.86,
+        grounded: false,
+        jumpPressed: true,
+        jumpHeld: true,
+        lastGroundedAtMs: 1_000,
+        lastJumpPressedAtMs: null,
+        lastPlatformId: "platform-old",
+      }),
+    });
+
+    expect(firstJump.didJump).toBe(true);
+    expect(firstJump.lastGroundedAtMs).toBe(null);
+
+    const secondJump = stepPlatformerMovement({
+      config,
+      deltaMs: 16,
+      nowMs: 1_060,
+      platforms: [],
+      state: {
+        ...firstJump,
+        jumpPressed: true,
+        jumpHeld: true,
+      },
+    });
+
+    expect(secondJump.didJump).toBe(false);
+    expect(secondJump.velocity).toBeLessThan(config.jumpVelocity);
   });
 
   it("clamps falling speed at terminal velocity", () => {

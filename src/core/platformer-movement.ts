@@ -78,7 +78,10 @@ export function stepPlatformerMovement(input: PlatformerMovementInput): Platform
   const jumpHeld = connected && input.state.jumpHeld;
 
   let lastJumpPressedAtMs = input.state.lastJumpPressedAtMs;
-  if (jumpPressed && lastJumpPressedAtMs === null) {
+  if (lastJumpPressedAtMs !== null && input.nowMs - lastJumpPressedAtMs > config.jumpBufferMs) {
+    lastJumpPressedAtMs = null;
+  }
+  if (jumpPressed) {
     lastJumpPressedAtMs = input.nowMs;
   }
 
@@ -133,6 +136,7 @@ export function stepPlatformerMovement(input: PlatformerMovementInput): Platform
     velocity = config.jumpVelocity;
     grounded = false;
     didJump = true;
+    lastGroundedAtMs = null;
     lastJumpPressedAtMs = null;
   }
 
@@ -212,6 +216,7 @@ export function stepPlatformerMovement(input: PlatformerMovementInput): Platform
       velocity = config.jumpVelocity;
       grounded = false;
       didJump = true;
+      lastGroundedAtMs = null;
       lastJumpPressedAtMs = null;
     }
   }
