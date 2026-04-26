@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 
 import type { SessionManager } from "../core/session-manager.js";
-import type { PlayerInput, SessionSnapshot } from "../types.js";
+import type { PlayerInput, PlayerRunStatus, SessionSnapshot } from "../types.js";
 
 interface HttpRoomTransportOptions {
   sessions: SessionManager;
@@ -140,6 +140,11 @@ export class HttpRoomTransport {
         return;
       }
 
+      if (request.method === "POST" && route.action === "run-state") {
+        await this.reportRunState(route.roomId, request, response);
+        return;
+      }
+
       if (request.method === "POST" && route.action === "advance") {
         await this.advanceRoom(route.roomId, request, response);
         return;
@@ -225,6 +230,39 @@ export class HttpRoomTransport {
       input: result,
       flowState: this.sessions.getRoomFlowState(roomId),
       sync: syncAnchor(snapshot),
+    });
+  }
+
+  private async reportRunState(roomId: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const body = await readJsonBody(request);
+    const playerId = requiredStringField(body, "playerId");
+    const status = requiredRunStatusField(body, "status");
+    const currentScore = requiredNumberField(body, "currentScore");
+    const sequence = requiredNumberField(body, "sequence");
+    const nowMs = numberField(body, "nowMs") ?? Date.now();
+    const result = this.sessions.reportRunState(roomId, playerId, {
+      status,
+      currentScore,
+      sequence,
+      nowMs,
+      displayName: stringField(body, "displayName") ?? undefined,
+      runStartedAtMs: numberField(body, "runStartedAtMs") ?? undefined,
+      runEndedAtMs: numberField(body, "runEndedAtMs") ?? undefined,
+    });
+
+    if (!result.accepted) {
+      respondJson(response, result.reason === "missing_player" ? 404 : 409, {
+        error: result.reason,
+        runState: result,
+      });
+      return;
+    }
+
+    respondJson(response, 200, {
+      roomId,
+      playerId,
+      runState: result,
+      flowState: this.sessions.getRoomFlowState(roomId),
     });
   }
 
@@ -368,6 +406,15 @@ function requiredNumberField(body: JsonRecord, key: string): number {
   }
 
   return value;
+}
+
+function requiredRunStatusField(body: JsonRecord, key: string): PlayerRunStatus {
+  const value = requiredStringField(body, key);
+  if (value === "idle" || value === "running" || value === "dead" || value === "disconnected") {
+    return value;
+  }
+
+  throw new HttpError(400, "invalid_request", `${key} must be idle, running, dead, or disconnected`);
 }
 
 function optionalNumberField(body: JsonRecord, key: string): number | undefined {

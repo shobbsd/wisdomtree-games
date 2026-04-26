@@ -170,6 +170,64 @@ describe("HttpRoomTransport", () => {
     });
   });
 
+  it("accepts run-state updates and exposes live lobby leaderboard scores", async () => {
+    const runtime = createBaselineRuntime();
+    const transport = track(new HttpRoomTransport({ sessions: runtime.sessions }));
+    await transport.start();
+    await createRoomWithPlayer(transport.baseUrl);
+
+    const started = await postJson(`${transport.baseUrl}/v1/rooms/room-http-validated/run-state`, {
+      playerId: "player-a",
+      status: "running",
+      currentScore: 0,
+      sequence: 1,
+      nowMs: 200,
+      runStartedAtMs: 200,
+    });
+    const scored = await postJson(`${transport.baseUrl}/v1/rooms/room-http-validated/run-state`, {
+      playerId: "player-a",
+      status: "running",
+      currentScore: 73,
+      sequence: 2,
+      nowMs: 250,
+    });
+    const flowStateResponse = await fetch(`${transport.baseUrl}/v1/rooms/room-http-validated/flow-state`);
+    const flowState = await flowStateResponse.json();
+
+    expect(started.status).toBe(200);
+    expect(scored.status).toBe(200);
+    expect(scored.body.runState).toEqual({ accepted: true });
+    expect(flowState.lobbyLeaderboard.entries[0]).toMatchObject({
+      playerId: "player-a",
+      status: "running",
+      currentScore: 73,
+      bestScore: 73,
+    });
+  });
+
+  it.each([
+    ["status", { status: "flying" }],
+    ["currentScore", { currentScore: "100" }],
+    ["sequence", { sequence: "2" }],
+  ])("rejects malformed run-state %s", async (_field, malformedField) => {
+    const runtime = createBaselineRuntime();
+    const transport = track(new HttpRoomTransport({ sessions: runtime.sessions }));
+    await transport.start();
+    await createRoomWithPlayer(transport.baseUrl);
+
+    const response = await postJson(`${transport.baseUrl}/v1/rooms/room-http-validated/run-state`, {
+      playerId: "player-a",
+      status: "running",
+      currentScore: 12,
+      sequence: 1,
+      nowMs: 200,
+      ...malformedField,
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe("invalid_request");
+  });
+
   it("clears failed listen state so start can be retried after the port is released", async () => {
     const firstRuntime = createBaselineRuntime();
     const first = track(new HttpRoomTransport({ sessions: firstRuntime.sessions }));
