@@ -57,3 +57,27 @@ export interface MatchResultEntry {
   score: number;
   survivalMs: number;
 }
+
+export type PlayerRunStatus = "idle" | "running" | "dead" | "disconnected";
+
+export interface PlayerRunStateSnapshot {
+  playerId: string;
+  displayName: string;
+  status: PlayerRunStatus;
+  currentScore: number;
+  bestScore: number;
+  lastUpdateAtMs: number;
+  runStartedAtMs: number | null;
+  runEndedAtMs: number | null;
+  sequence: number;
+}
+
+export interface LobbyLeaderboardEntry extends PlayerRunStateSnapshot {
+  rank: number;
+  placementToken: string;
+}
+
+export interface LobbyLeaderboardSnapshot {
+  entries: LobbyLeaderboardEntry[];
+  updatedAt: number;
+}
