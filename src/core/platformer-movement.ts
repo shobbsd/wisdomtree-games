@@ -136,6 +136,27 @@ export function stepPlatformerMovement(input: PlatformerMovementInput): Platform
     lastJumpPressedAtMs = null;
   }
 
+  if (didJump) {
+    return {
+      x,
+      height,
+      velocity,
+      horizontalVelocity,
+      horizontalIntent,
+      jumpPressed: false,
+      jumpHeld,
+      connected,
+      grounded: false,
+      verticalMotion: "jumping",
+      lastGroundedAtMs,
+      lastJumpPressedAtMs,
+      lastLandingAtMs,
+      lastPlatformId,
+      didJump: true,
+      didLand: false,
+    };
+  }
+
   if (!didJump && grounded) {
     return {
       x,
@@ -240,7 +261,7 @@ function findLandingPlatform(input: {
   let landing: PlatformerCollisionPlatform | null = null;
   for (const platform of input.platforms) {
     const crossedTop =
-      input.previousHeight >= platform.height - input.epsilon &&
+      input.previousHeight >= platform.height &&
       input.currentHeight <= platform.height + input.epsilon;
     const overlaps = Math.abs(input.x - platform.centerX) <= platform.halfWidth;
     if (crossedTop && overlaps && (!landing || platform.height > landing.height)) {

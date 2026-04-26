@@ -62,7 +62,7 @@ describe("platformer movement", () => {
       }),
     });
 
-    expect(result.velocity).toBeGreaterThan(4);
+    expect(result.velocity).toBeCloseTo(config.jumpVelocity, 6);
     expect(result.grounded).toBe(false);
     expect(result.verticalMotion).toBe("jumping");
     expect(result.lastJumpPressedAtMs).toBe(null);
@@ -170,6 +170,26 @@ describe("platformer movement", () => {
     expect(fromBelow.lastPlatformId).toBe(null);
     expect(fromSide.grounded).toBe(false);
     expect(fromSide.lastPlatformId).toBe(null);
+  });
+
+  it("does not snap onto a platform when falling from just below its top", () => {
+    const result = stepPlatformerMovement({
+      config,
+      deltaMs: 100,
+      nowMs: 1_000,
+      platforms: [platform({ id: "platform-above", height: 2, centerX: 0.5, halfWidth: 0.18 })],
+      state: player({
+        height: 1.99,
+        velocity: -1,
+        x: 0.5,
+        grounded: false,
+        lastGroundedAtMs: null,
+      }),
+    });
+
+    expect(result.grounded).toBe(false);
+    expect(result.didLand).toBe(false);
+    expect(result.lastPlatformId).toBe(null);
   });
 });
 
