@@ -1,3 +1,5 @@
+import { PHASER_RUN_CONFIG } from "./phaser-run-config.js";
+
 export interface BrowserControlState {
   keyboardLeftActive: boolean;
   keyboardRightActive: boolean;
@@ -46,7 +48,7 @@ export function renderBrowserPlayableHtml(options: BrowserPlayableHtmlOptions): 
     tickMs: options.tickMs,
     maxTicks: options.maxTicks,
     humanPlayerId: "you",
-    botPlayerId: "bot",
+    runPhysics: PHASER_RUN_CONFIG,
     playfield: {
       width: PLAYFIELD_CANVAS_WIDTH,
       height: PLAYFIELD_CANVAS_HEIGHT,
@@ -228,7 +230,7 @@ export function renderBrowserPlayableHtml(options: BrowserPlayableHtmlOptions): 
           <span id="hud-players-left">Players --</span>
         </div>
         <div class="connection-overlay" id="connection-overlay">Connecting...</div>
-        <div class="playfield-overlay" id="playfield-overlay">Waiting for first tick...</div>
+        <div class="playfield-overlay" id="playfield-overlay">Waiting for run start...</div>
       </section>
 
       <section class="control-state-strip" id="control-state-strip" aria-label="Keyboard control state">
@@ -239,12 +241,12 @@ export function renderBrowserPlayableHtml(options: BrowserPlayableHtmlOptions): 
 
       <section class="match-overlay" id="elim-overlay" hidden>
         <h2>Run ended</h2>
-        <p id="elim-copy">You can keep watching the room or restart after results.</p>
+        <p id="elim-copy">You can restart immediately.</p>
       </section>
 
       <section class="match-overlay" id="results-overlay" hidden>
-        <h2>Match Complete</h2>
-        <p id="final-placement">Final Placement: --</p>
+        <h2>Run Complete</h2>
+        <p id="final-placement">Score: --</p>
         <div class="action-row">
           <button type="button" class="action-btn primary" id="replay-button">Play Again</button>
         </div>
@@ -286,7 +288,6 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
   const state = {
     roomId: config.roomId + "-" + Date.now().toString(36),
     humanPlayerId: config.humanPlayerId || "you",
-    botPlayerId: config.botPlayerId || "bot",
     sequences: {},
     controls: {
       keyboardLeftActive: false,
@@ -300,7 +301,6 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
     rendererReady: false,
     rendererMode: "canvas-fallback",
     running: true,
-    tickInFlight: false,
     loopHandle: null,
     errorMessage: null
   };
@@ -319,33 +319,66 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
   const finalPlacement = document.getElementById("final-placement");
   const replayButton = document.getElementById("replay-button");
 
-  function createPhaserSkySceneClass(PhaserGlobal) {
-    return class PhaserSkyScene extends PhaserGlobal.Scene {
+  function createPhaserRunSceneClass(PhaserGlobal) {
+    return class PhaserRunScene extends PhaserGlobal.Scene {
       constructor() {
-        super("cartoon-sky");
+        super("precision-run");
         this.display = {
           clouds: [],
-          platforms: new Map(),
-          players: new Map(),
-          nameTags: new Map(),
-          offscreenIndicators: new Map(),
+          cityFar: [],
+          cityNear: [],
+          platforms: [],
+          platformsGroup: null,
+          player: null,
           water: null,
-          waterWave: null,
-          cameraBottom: 0
+          waterWave: null
+        };
+        this.localRun = {
+          startedAtMs: Date.now(),
+          lastGroundedAtMs: 0,
+          lastJumpPressedAtMs: null,
+          bestHeightPx: 0,
+          lastReportedScore: -1,
+          lastReportedAtMs: 0,
+          dead: false
         };
       }
 
       create() {
+        const runConfig = config.runPhysics || {};
         this.cameras.main.setBackgroundColor("#68c7ff");
+        this.physics.world.setBounds(0, -20000, runConfig.worldWidthPx || 720, 20720);
+        if (this.physics.world.setFPS) {
+          this.physics.world.setFPS(runConfig.arcadeFps || 60);
+        }
+        this.physics.world.gravity.y = runConfig.gravityY || 1750;
+
+        renderCityParallax(this, { tick: 0 });
+        this.display.platformsGroup = this.physics.add.staticGroup();
+        buildInitialRunPlatforms(this);
         this.display.water = this.add.rectangle(360, 690, 760, 100, 0x0284c7, 0.88).setDepth(20);
         this.display.waterWave = this.add.graphics().setDepth(21);
-        for (let index = 0; index < 6; index += 1) {
-          const cloud = this.add.ellipse(120 + index * 130, 80 + (index % 3) * 58, 96, 34, 0xffffff, 0.55).setDepth(1);
-          this.display.clouds.push(cloud);
-        }
+
+        const player = this.add.rectangle(360, 640, runConfig.playerWidthPx || 34, runConfig.playerHeightPx || 46, 0xf97316).setDepth(31);
+        this.physics.add.existing(player);
+        player.body.setCollideWorldBounds(true);
+        player.body.setMaxVelocity(runConfig.maxVelocityX || 330, runConfig.maxFallVelocityY || 980);
+        player.body.setDragX(runConfig.horizontalDragX || 2200);
+        this.display.player = player;
+        this.physics.add.collider(player, this.display.platformsGroup, () => {
+          this.localRun.lastGroundedAtMs = performance.now();
+        });
+
+        this.localRun.startedAtMs = Date.now();
+        this.localRun.lastGroundedAtMs = performance.now();
         state.phaserScene = this;
         state.rendererReady = true;
         state.rendererMode = "phaser";
+      }
+
+      update(time) {
+        applyRunControls(this, time);
+        updateRunCameraAndScore(this, time);
       }
 
       renderSnapshot(flow) {
@@ -366,27 +399,21 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
   });
 
   async function bootstrap() {
-    statusLine.textContent = "Creating room...";
+    statusLine.textContent = "Creating lobby...";
     createPhaserGame();
     await postJson(config.transportBaseUrl + "/v1/rooms", { roomId: state.roomId, nowMs: Date.now() });
     await postJson(config.transportBaseUrl + "/v1/rooms/" + state.roomId + "/players", {
       playerId: state.humanPlayerId,
-      spawnHeight: 4.8,
-      spawnX: 0.48,
-      nowMs: Date.now()
-    });
-    await postJson(config.transportBaseUrl + "/v1/rooms/" + state.roomId + "/players", {
-      playerId: state.botPlayerId,
-      spawnHeight: 5,
-      spawnX: 0.62,
+      spawnHeight: 0,
+      spawnX: 0.5,
       nowMs: Date.now()
     });
     state.sequences[state.humanPlayerId] = 0;
-    state.sequences[state.botPlayerId] = 0;
+    await reportRunState("running", 0, { runStartedAtMs: Date.now() });
     state.flowState = await getFlowState();
-    statusLine.textContent = "Room live.";
+    statusLine.textContent = "Lobby live.";
     render();
-    startLoop();
+    startLobbyPolling();
   }
 
   function createPhaserGame() {
@@ -403,70 +430,48 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
       height: Number(config.playfield && config.playfield.height) || 720,
       backgroundColor: "#68c7ff",
       transparent: false,
-      scene: [createPhaserSkySceneClass(PhaserGlobal)],
+      scene: [createPhaserRunSceneClass(PhaserGlobal)],
       physics: {
         default: "arcade",
-        arcade: { debug: false }
+        arcade: {
+          debug: false,
+          fixedStep: true,
+          fps: Number(config.runPhysics && config.runPhysics.arcadeFps) || 60
+        }
       }
     });
   }
 
-  function startLoop() {
+  function startLobbyPolling() {
     state.running = true;
     state.loopHandle = window.setInterval(() => {
-      if (state.tickInFlight || !state.running) {
+      if (!state.running) {
         return;
       }
-      state.tickInFlight = true;
-      void runTick().catch((error) => {
-        state.running = false;
-        setError("tick_failed: " + getErrorMessage(error));
-      }).finally(() => {
-        state.tickInFlight = false;
+      void getFlowState().then((flow) => {
+        state.flowState = flow;
+        render();
+      }).catch((error) => {
+        setError("lobby_poll_failed: " + getErrorMessage(error));
         render();
       });
-    }, Number(config.tickMs) || 120);
+    }, Number(config.runPhysics && config.runPhysics.lobbyPollCadenceMs) || 500);
   }
 
-  async function runTick() {
-    const humanIntent = resolveDirectionalIntent(state.controls);
-    const bot = findPlayer(state.flowState && state.flowState.players, state.botPlayerId);
-    const botThrust = chooseBotThrust(bot, state.flowState && state.flowState.world ? state.flowState.world.groundHeight : 0);
-    const botIntent = {
-      thrust: botThrust,
-      horizontal: chooseBotHorizontalIntent(state.flowState && state.flowState.world ? state.flowState.world.tick : 0),
-      jumpPressed: botThrust >= 0.95
-    };
-
-    await postJson(config.transportBaseUrl + "/v1/rooms/" + state.roomId + "/input", {
+  async function reportRunState(status, currentScore, extra) {
+    const sequence = (state.sequences[state.humanPlayerId] || 0) + 1;
+    state.sequences[state.humanPlayerId] = sequence;
+    const response = await postJson(config.transportBaseUrl + "/v1/rooms/" + state.roomId + "/run-state", {
       playerId: state.humanPlayerId,
-      sequence: nextSequence(state.humanPlayerId),
-      thrust: humanIntent.thrust,
-      horizontal: humanIntent.horizontal,
-      jumpPressed: humanIntent.jumpPressed,
-      nowMs: Date.now()
+      status,
+      currentScore,
+      sequence,
+      nowMs: Date.now(),
+      ...(extra || {})
     });
-    await postJson(config.transportBaseUrl + "/v1/rooms/" + state.roomId + "/input", {
-      playerId: state.botPlayerId,
-      sequence: nextSequence(state.botPlayerId),
-      thrust: botIntent.thrust,
-      horizontal: botIntent.horizontal,
-      jumpPressed: botIntent.jumpPressed,
-      nowMs: Date.now()
-    });
-    await postJson(config.transportBaseUrl + "/v1/rooms/" + state.roomId + "/advance", {
-      deltaMs: Number(config.tickMs) || 120,
-      nowMs: Date.now()
-    });
-    state.flowState = await getFlowState();
-
-    if (shouldComplete(state.flowState, Number(config.maxTicks) || 220)) {
-      state.running = false;
-      window.clearInterval(state.loopHandle);
-      await postJson(config.transportBaseUrl + "/v1/rooms/" + state.roomId + "/complete", {
-        recordedAt: Date.now()
-      });
-      resultsOverlay.hidden = false;
+    if (response && response.flowState) {
+      state.flowState = response.flowState;
+      render();
     }
   }
 
@@ -491,11 +496,6 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
     return payload;
   }
 
-  function nextSequence(playerId) {
-    state.sequences[playerId] = (state.sequences[playerId] || 0) + 1;
-    return state.sequences[playerId];
-  }
-
   function resolveDirectionalIntent(controlState) {
     const horizontalConflict = controlState.keyboardLeftActive && controlState.keyboardRightActive;
     const horizontal = controlState.keyboardLeftActive === controlState.keyboardRightActive ? 0 : controlState.keyboardLeftActive ? -1 : 1;
@@ -504,32 +504,77 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
     return { thrust, horizontal, jumpPressed };
   }
 
-  function chooseBotThrust(player, groundHeight) {
-    if (!player || player.isEliminated || !player.connected) {
-      return 0;
+  function buildInitialRunPlatforms(scene) {
+    const runConfig = config.runPhysics || {};
+    const startY = 660;
+    const firstGap = Number(runConfig.firstPlatformGapPx) || 200;
+    const minGap = Number(runConfig.platformGapMinPx) || 170;
+    const maxGap = Number(runConfig.platformGapMaxPx) || 240;
+    let y = startY;
+    for (let index = 0; index < 80; index += 1) {
+      const centerX = 140 + ((index * 173) % 440);
+      const width = Number(runConfig.platformWidthPx) || 150;
+      const height = Number(runConfig.platformHeightPx) || 18;
+      const platform = scene.add.rectangle(centerX, y, width, height, 0x15803d).setDepth(10);
+      scene.display.platforms.push(platform);
+      scene.display.platformsGroup.add(platform);
+      y -= index === 0 ? firstGap : minGap + ((index * 37) % (maxGap - minGap + 1));
     }
-    const clearance = Number(player.height || 0) - Number(groundHeight || 0);
-    if (clearance < 1 || Number(player.velocity || 0) < -0.25) {
-      return 1;
-    }
-    if (clearance > 2.5 && Number(player.velocity || 0) > 0) {
-      return -0.25;
-    }
-    return 0.35;
+    scene.display.platformsGroup.refresh();
   }
 
-  function chooseBotHorizontalIntent(tick) {
-    return Math.sin(Number(tick || 0) * 0.12) >= 0 ? 0.65 : -0.65;
+  function applyRunControls(scene, time) {
+    const player = scene.display.player;
+    const body = player && player.body;
+    if (!body || scene.localRun.dead) {
+      return;
+    }
+    const runConfig = config.runPhysics || {};
+    const intent = resolveDirectionalIntent(state.controls);
+    if (intent.horizontal !== 0) {
+      body.setAccelerationX(intent.horizontal * (runConfig.horizontalAccelerationX || 2600));
+    } else {
+      body.setAccelerationX(0);
+    }
+
+    const grounded = Boolean(body.blocked.down || body.touching.down);
+    if (grounded) {
+      scene.localRun.lastGroundedAtMs = time;
+    }
+    if (intent.jumpPressed) {
+      scene.localRun.lastJumpPressedAtMs = time;
+    }
+    const canCoyoteJump = time - scene.localRun.lastGroundedAtMs <= (runConfig.coyoteTimeMs || 90);
+    const hasBufferedJump =
+      scene.localRun.lastJumpPressedAtMs !== null &&
+      time - scene.localRun.lastJumpPressedAtMs <= (runConfig.jumpBufferMs || 110);
+    if (hasBufferedJump && canCoyoteJump) {
+      body.setVelocityY(runConfig.jumpVelocityY || -940);
+      scene.localRun.lastJumpPressedAtMs = null;
+    }
   }
 
-  function shouldComplete(flow, maxTicks) {
-    const players = flow && Array.isArray(flow.players) ? flow.players : [];
-    const tick = flow && flow.world ? Number(flow.world.tick || 0) : 0;
-    return tick >= maxTicks || (players.length > 0 && players.every((player) => player.isEliminated));
-  }
-
-  function findPlayer(players, playerId) {
-    return Array.isArray(players) ? players.find((player) => player.playerId === playerId) : null;
+  function updateRunCameraAndScore(scene, time) {
+    const player = scene.display.player;
+    if (!player || !player.body) {
+      return;
+    }
+    const startY = 660;
+    const heightPx = Math.max(0, Math.round(startY - player.y));
+    scene.localRun.bestHeightPx = Math.max(scene.localRun.bestHeightPx, heightPx);
+    scene.cameras.main.scrollY = Math.min(scene.cameras.main.scrollY, player.y - 430);
+    const cadence = Number(config.runPhysics && config.runPhysics.scoreReportCadenceMs) || 250;
+    if (time - scene.localRun.lastReportedAtMs >= cadence && scene.localRun.bestHeightPx !== scene.localRun.lastReportedScore) {
+      scene.localRun.lastReportedAtMs = time;
+      scene.localRun.lastReportedScore = scene.localRun.bestHeightPx;
+      void reportRunState("running", scene.localRun.bestHeightPx);
+    }
+    if (!scene.localRun.dead && player.y > scene.cameras.main.scrollY + 820) {
+      scene.localRun.dead = true;
+      void reportRunState("dead", scene.localRun.bestHeightPx, { runEndedAtMs: Date.now() });
+      resultsOverlay.hidden = false;
+      finalPlacement.textContent = "Score: " + scene.localRun.bestHeightPx;
+    }
   }
 
   function render() {
@@ -539,7 +584,7 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
       renderCompactHud(flow);
       phaseLine.textContent = "Phase: " + flow.phase;
       loopChip.textContent = "Loop: " + (state.running ? "active" : "stopped");
-      playfieldOverlay.textContent = "Tick " + flow.world.tick + " | renderer " + state.rendererMode;
+      playfieldOverlay.textContent = "Score loop | renderer " + state.rendererMode;
     }
     keyLeft.classList.toggle("is-active", state.controls.keyboardLeftActive);
     keyRight.classList.toggle("is-active", state.controls.keyboardRightActive);
@@ -560,210 +605,90 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
     if (!ctx) {
       return;
     }
-    const camera = resolveCamera(flow);
     ctx.clearRect(0, 0, 720, 720);
     const sky = ctx.createLinearGradient(0, 0, 0, 720);
     sky.addColorStop(0, "#68c7ff");
     sky.addColorStop(1, "#f2fbff");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, 720, 720);
+    ctx.fillStyle = "#15803d";
+    ctx.fillRect(285, 660, 150, 18);
     ctx.fillStyle = "#48c774";
-    for (const platform of flow.world.platforms || []) {
-      const width = Math.max(70, Math.min(260, Number(platform.halfWidth || 0.18) * 1440));
-      ctx.fillRect(camera.toX(platform.centerX) - width / 2, camera.toY(platform.height), width, 16);
-    }
-    ctx.fillStyle = "#0284c7";
-    const waterY = Math.max(40, Math.min(720, camera.toY(flow.world.groundHeight)));
-    ctx.fillRect(0, waterY, 720, 720 - waterY);
-    for (const player of flow.players || []) {
-      ctx.fillStyle = player.playerId === state.humanPlayerId ? "#f97316" : "#8b5cf6";
-      ctx.fillRect(camera.toX(player.x) - 17, camera.toY(player.height) - 44, 34, 42);
-    }
+    ctx.fillRect(285, 650, 150, 12);
+    const entry = getLocalLeaderboardEntry(flow);
+    ctx.fillStyle = "#f97316";
+    ctx.fillRect(343, 606, 34, 46);
+    ctx.fillStyle = "#123047";
+    ctx.font = "700 18px Arial";
+    ctx.fillText("Score " + (entry ? entry.currentScore : 0), 24, 42);
   }
 
   function renderSnapshotToScene(scene, flow) {
-    const world = flow && flow.world ? flow.world : { tick: 0, groundHeight: 0, groundRiseSpeed: 0, platforms: [] };
-    const players = flow && Array.isArray(flow.players) ? flow.players : [];
-    const camera = resolveCamera(flow);
-    renderSkyParallax(scene, world);
-    renderGrassPlatforms(scene, world, camera);
-    renderWaterHazard(scene, world, camera);
-    renderMultiplayerPlayers(scene, players, camera);
+    renderCityParallax(scene, flow && flow.world ? flow.world : { tick: 0 });
+    renderRooftopPlatforms(scene);
+    renderFloodwaterHazard(scene);
+    renderLocalRunner(scene);
+    renderLobbyLeaderboard(flow);
   }
 
-  function resolveCamera(flow) {
-    const world = flow && flow.world ? flow.world : { groundHeight: 0 };
-    const players = flow && Array.isArray(flow.players) ? flow.players : [];
-    const humanPlayer = findPlayer(players, state.humanPlayerId) || players[0] || null;
-    const anchorHeight = humanPlayer ? Number(humanPlayer.height || 0) : 0;
-    const groundHeight = Number(world.groundHeight || 0);
-    const cameraRange = 7.2;
-    const cameraBottom = Math.max(0, groundHeight - 0.45, anchorHeight - cameraRange * 0.58);
-    return {
-      bottom: cameraBottom,
-      range: cameraRange,
-      toY(heightUnits) {
-        const normalized = (Number(heightUnits || 0) - cameraBottom) / cameraRange;
-        return 720 - Math.max(0, Math.min(1, normalized)) * 720;
-      },
-      toX(centerX) {
-        return clampNumber(Number(centerX ?? 0.5), 0.04, 0.96) * 720;
+  function renderCityParallax(scene, world) {
+    if (scene.display.clouds.length === 0) {
+      for (let index = 0; index < 6; index += 1) {
+        const cloud = scene.add.ellipse(120 + index * 130, 80 + (index % 3) * 58, 96, 34, 0xffffff, 0.5).setDepth(1);
+        scene.display.clouds.push(cloud);
       }
-    };
-  }
-
-  function renderSkyParallax(scene, world) {
+    }
     const tick = Number(world.tick || 0);
     scene.display.clouds.forEach((cloud, index) => {
-      const baseX = 100 + index * 140;
-      const drift = (tick * (0.12 + index * 0.02)) % 820;
-      cloud.x = ((baseX + drift) % 840) - 60;
-      cloud.y = 70 + (index % 3) * 60;
+      cloud.x = ((100 + index * 140 + tick * (0.12 + index * 0.02)) % 840) - 60;
     });
   }
 
-  function renderGrassPlatforms(scene, world, camera) {
-    const platforms = Array.isArray(world.platforms) ? world.platforms : [];
-    const activeIds = new Set();
-    platforms.forEach((platform) => {
-      const id = String(platform.id || "platform");
-      activeIds.add(id);
-      const width = Math.max(70, Math.min(260, Number(platform.halfWidth || 0.18) * 1440));
-      const x = camera.toX(platform.centerX);
-      const y = camera.toY(platform.height);
-      let body = scene.display.platforms.get(id);
-      if (!body) {
-        body = scene.add.container(x, y).setDepth(10);
-        body.add([
-          scene.add.rectangle(0, 8, width, 16, 0x15803d, 1).setOrigin(0.5),
-          scene.add.rectangle(0, 0, width, 16, 0x48c774, 1).setOrigin(0.5)
-        ]);
-        scene.display.platforms.set(id, body);
-      }
-      body.setPosition(x, y);
-      body.setVisible(y >= -30 && y <= 750);
-    });
-    scene.display.platforms.forEach((body, id) => {
-      if (!activeIds.has(id)) {
-        body.destroy(true);
-        scene.display.platforms.delete(id);
-      }
+  function renderRooftopPlatforms(scene) {
+    scene.display.platforms.forEach((platform) => {
+      platform.setFillStyle(0x15803d, 1);
     });
   }
 
-  function renderWaterHazard(scene, world, camera) {
-    const groundY = Math.max(40, Math.min(720, camera.toY(world.groundHeight)));
-    scene.display.water.setPosition(360, groundY + 50);
-    scene.display.water.setSize(760, Math.max(100, 720 - groundY + 80));
+  function renderFloodwaterHazard(scene) {
+    if (!scene.display.water || !scene.display.player) {
+      return;
+    }
+    const waterY = scene.cameras.main.scrollY + 700;
+    scene.display.water.setPosition(360, waterY + 50);
+    scene.display.water.setSize(760, 120);
     scene.display.waterWave.clear();
     scene.display.waterWave.fillStyle(0x7dd3fc, 0.78);
     for (let x = -40; x < 780; x += 40) {
-      scene.display.waterWave.fillCircle(x, groundY + Math.sin((Number(world.tick || 0) + x) * 0.08) * 4, 18);
+      scene.display.waterWave.fillCircle(x, waterY + Math.sin((performance.now() + x) * 0.008) * 4, 18);
     }
   }
 
-  function renderMultiplayerPlayers(scene, players, camera) {
-    const activeIds = new Set();
-    players.forEach((player) => {
-      const playerId = String(player.playerId);
-      activeIds.add(playerId);
-      const x = camera.toX(player.x);
-      const y = camera.toY(player.height) - 24;
-      const tint = getPlayerTint(playerId, playerId === state.humanPlayerId);
-      let avatar = scene.display.players.get(playerId);
-      let nameTag = scene.display.nameTags.get(playerId);
-      let indicator = scene.display.offscreenIndicators.get(playerId);
-      if (!avatar) {
-        avatar = scene.add.container(x, y).setDepth(playerId === state.humanPlayerId ? 31 : 30);
-        avatar.add([
-          scene.add.rectangle(0, 0, 34, 42, tint.body, 1).setOrigin(0.5),
-          scene.add.rectangle(0, -4, 20, 12, 0xffffff, 0.9).setOrigin(0.5)
-        ]);
-        scene.display.players.set(playerId, avatar);
-        nameTag = drawNameTag(scene, playerId === state.humanPlayerId ? "YOU" : playerId);
-        scene.display.nameTags.set(playerId, nameTag);
-        indicator = scene.add.triangle(0, 0, 0, 16, 18, 8, 0, 0, tint.body, 0.86).setDepth(39);
-        scene.display.offscreenIndicators.set(playerId, indicator);
-      }
-      avatar.setPosition(x, y);
-      avatar.setAlpha(player.isEliminated ? 0.4 : 1);
-      applyPlayerMotionPose(avatar, player);
-      nameTag.setPosition(x, y - 34);
-      nameTag.setVisible(y >= -60 && y <= 780);
-      renderOffscreenIndicator(indicator, player, x, y);
-    });
-    scene.display.players.forEach((avatar, playerId) => {
-      if (!activeIds.has(playerId)) {
-        avatar.destroy(true);
-        scene.display.players.delete(playerId);
-      }
-    });
-    scene.display.nameTags.forEach((nameTag, playerId) => {
-      if (!activeIds.has(playerId)) {
-        nameTag.destroy(true);
-        scene.display.nameTags.delete(playerId);
-      }
-    });
-    scene.display.offscreenIndicators.forEach((indicator, playerId) => {
-      if (!activeIds.has(playerId)) {
-        indicator.destroy();
-        scene.display.offscreenIndicators.delete(playerId);
-      }
-    });
-  }
-
-  function applyPlayerMotionPose(avatar, player) {
-    const horizontalIntent = Number(player.horizontalIntent || 0);
-    const onPlatform = Boolean(player.lastPlatformId) || Boolean(player.grounded);
-    const motion = String(player.verticalMotion || "falling");
-    avatar.setRotation(horizontalIntent * 0.08);
-    avatar.setScale(player.isEliminated ? 0.86 : onPlatform ? 1.04 : motion === "jumping" ? 1.08 : 0.98);
-  }
-
-  function renderOffscreenIndicator(indicator, player, x, y) {
-    const offTop = y < -20;
-    const offBottom = y > 740;
-    indicator.setVisible(!player.isEliminated && (offTop || offBottom));
-    indicator.setPosition(Math.max(24, Math.min(696, x)), offTop ? 20 : 700);
-    indicator.setRotation(offTop ? 0 : Math.PI);
-  }
-
-  function getPlayerTint(playerId, isHuman) {
-    if (isHuman) {
-      return { body: 0xf97316 };
+  function renderLocalRunner(scene) {
+    if (!scene.display.player) {
+      return;
     }
-    const palette = [0x8b5cf6, 0x06b6d4, 0xeab308, 0xef4444];
-    const index = String(playerId).split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) % palette.length;
-    return { body: palette[index] };
+    scene.display.player.rotation = Number(scene.display.player.body.velocity.x || 0) / 2400;
   }
 
-  function drawNameTag(scene, label) {
-    const tag = scene.add.container(0, 0).setDepth(40);
-    tag.add([
-      scene.add.rectangle(0, 0, 46, 18, 0xffffff, 0.86).setOrigin(0.5),
-      scene.add.text(0, -1, String(label).slice(0, 8), {
-        fontFamily: "Arial",
-        fontSize: "10px",
-        color: "#123047",
-        fontStyle: "bold"
-      }).setOrigin(0.5)
-    ]);
-    return tag;
+  function renderLobbyLeaderboard(_flow) {
+    // Task 5 adds the visible leaderboard panel. This hook exists so the local run scene
+    // can update it without coupling Phaser code to markup details.
   }
 
   function renderCompactHud(flow) {
-    const players = flow && Array.isArray(flow.players) ? flow.players : [];
-    const human = findPlayer(players, state.humanPlayerId);
-    const alivePlayers = players.filter((player) => !player.isEliminated).length;
-    const hud = flow && flow.hud && flow.hud.byPlayerId ? flow.hud.byPlayerId[state.humanPlayerId] : null;
-    document.getElementById("hud-height").textContent = "Height " + (human ? Math.max(0, Number(human.height || 0)).toFixed(1) + "m" : "--");
-    document.getElementById("hud-rank").textContent = "Rank " + (hud && hud.rank ? "#" + hud.rank : "--");
-    document.getElementById("hud-players-left").textContent = "Players " + alivePlayers + "/" + players.length;
+    const entry = getLocalLeaderboardEntry(flow);
+    document.getElementById("hud-height").textContent = "Height " + (entry ? entry.currentScore : 0);
+    document.getElementById("hud-rank").textContent = "Rank " + (entry ? "#" + entry.rank : "--");
+    document.getElementById("hud-players-left").textContent = "Players " + ((flow && flow.lobbyLeaderboard && flow.lobbyLeaderboard.entries.length) || 1);
     connectionOverlay.textContent = state.errorMessage ? "Connection issue" : "Room " + state.roomId;
-    if (flow.phase === "results" && flow.standings) {
-      const placement = flow.standings.find((entry) => entry.playerId === state.humanPlayerId);
-      finalPlacement.textContent = "Final Placement: " + (placement ? "#" + placement.rank : "--");
-    }
+  }
+
+  function getLocalLeaderboardEntry(flow) {
+    const entries = flow && flow.lobbyLeaderboard && Array.isArray(flow.lobbyLeaderboard.entries)
+      ? flow.lobbyLeaderboard.entries
+      : [];
+    return entries.find((entry) => entry.playerId === state.humanPlayerId) || null;
   }
 
   function bindKeyboardControls() {
@@ -803,12 +728,5 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
 
   function getErrorMessage(error) {
     return error && error.message ? error.message : String(error);
-  }
-
-  function clampNumber(value, min, max) {
-    if (!Number.isFinite(value)) {
-      return min;
-    }
-    return Math.max(min, Math.min(max, value));
   }
 })();`;

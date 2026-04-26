@@ -82,7 +82,9 @@ describe("WIS-483 Phaser browser playable shell", () => {
     expect(html).toContain('"maxTicks":220');
     expect(html).toContain('"playfield":{"width":720,"height":720}');
     expect(html).toContain('"humanPlayerId":"you"');
-    expect(html).toContain('"botPlayerId":"bot"');
+    expect(html).toContain('"runPhysics"');
+    expect(html).toContain('"scoreReportCadenceMs":250');
+    expect(html).not.toContain('"botPlayerId"');
 
     expect(html).not.toContain("touch-controls");
     expect(html).not.toContain("touchMode");
@@ -100,23 +102,24 @@ describe("WIS-483 Phaser browser playable shell", () => {
       maxTicks: 300,
     });
 
-    for (const route of ["/v1/rooms", "/players", "/input", "/advance", "/complete", "/flow-state"]) {
+    for (const route of ["/v1/rooms", "/players", "/run-state", "/flow-state"]) {
       expect(html).toContain(route);
     }
+    expect(html).not.toContain("/advance");
+    expect(html).not.toContain("/complete");
 
     for (const helper of [
-      "createPhaserSkySceneClass",
+      "createPhaserRunSceneClass",
       "createPhaserGame",
+      "reportRunState",
+      "startLobbyPolling",
       "renderSnapshotToScene",
       "drawCanvasFallbackFrame",
-      "renderSkyParallax",
-      "renderGrassPlatforms",
-      "renderWaterHazard",
-      "renderMultiplayerPlayers",
-      "renderOffscreenIndicator",
-      "applyPlayerMotionPose",
-      "getPlayerTint",
-      "drawNameTag",
+      "renderCityParallax",
+      "renderRooftopPlatforms",
+      "renderFloodwaterHazard",
+      "renderLocalRunner",
+      "renderLobbyLeaderboard",
       "renderCompactHud",
     ]) {
       expect(html).toContain(helper);
