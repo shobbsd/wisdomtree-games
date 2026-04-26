@@ -66,7 +66,10 @@ describe("WIS-483 Phaser browser playable shell", () => {
     expect(html).toContain('id="game-root"');
     expect(html).toContain('id="playfield-canvas"');
     expect(html).toContain('id="hud-overlay"');
+    expect(html).toContain('id="hud-current-score"');
+    expect(html).toContain('id="hud-best-score"');
     expect(html).toContain('id="connection-overlay"');
+    expect(html).toContain('id="lobby-leaderboard"');
     expect(html).toContain('id="control-state-strip"');
     expect(html).toContain('id="key-left"');
     expect(html).toContain('id="key-jump"');
@@ -85,6 +88,7 @@ describe("WIS-483 Phaser browser playable shell", () => {
     expect(html).toContain('"runPhysics"');
     expect(html).toContain('"scoreReportCadenceMs":250');
     expect(html).not.toContain('"botPlayerId"');
+    expect(html).toContain("renderLobbyLeaderboard");
 
     expect(html).not.toContain("touch-controls");
     expect(html).not.toContain("touchMode");

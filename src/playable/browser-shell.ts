@@ -218,6 +218,49 @@ export function renderBrowserPlayableHtml(options: BrowserPlayableHtmlOptions): 
         color: white;
         background: var(--grass);
       }
+
+      .score-strip {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      .score-strip span {
+        border-radius: 999px;
+        padding: 3px 8px;
+        background: rgba(255, 255, 255, 0.72);
+      }
+
+      .lobby-leaderboard {
+        position: absolute;
+        right: 14px;
+        top: 56px;
+        width: 178px;
+        display: grid;
+        gap: 6px;
+        z-index: 12;
+        pointer-events: none;
+      }
+
+      .leaderboard-row {
+        display: grid;
+        grid-template-columns: 24px 1fr auto;
+        gap: 6px;
+        align-items: center;
+        padding: 6px 8px;
+        border: 1px solid rgba(255,255,255,0.38);
+        border-radius: 6px;
+        background: rgba(18, 34, 44, 0.76);
+        color: #fff;
+        box-shadow: 0 8px 18px rgba(8, 16, 24, 0.18);
+      }
+
+      .leaderboard-row small {
+        color: rgba(255,255,255,0.72);
+        font-size: 10px;
+      }
     </style>
   </head>
   <body>
@@ -226,9 +269,14 @@ export function renderBrowserPlayableHtml(options: BrowserPlayableHtmlOptions): 
         <canvas id="playfield-canvas" width="${PLAYFIELD_CANVAS_WIDTH}" height="${PLAYFIELD_CANVAS_HEIGHT}" aria-label="Gameplay arena"></canvas>
         <div class="hud-overlay" id="hud-overlay" aria-live="polite">
           <span id="hud-height">Height --</span>
+          <span class="score-strip" aria-label="Run scores">
+            <span id="hud-current-score">Score --</span>
+            <span id="hud-best-score">Best --</span>
+          </span>
           <span id="hud-rank">Rank --</span>
           <span id="hud-players-left">Players --</span>
         </div>
+        <aside id="lobby-leaderboard" class="lobby-leaderboard" aria-label="Live lobby leaderboard"></aside>
         <div class="connection-overlay" id="connection-overlay">Connecting...</div>
         <div class="playfield-overlay" id="playfield-overlay">Waiting for run start...</div>
       </section>
@@ -671,16 +719,32 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
     scene.display.player.rotation = Number(scene.display.player.body.velocity.x || 0) / 2400;
   }
 
-  function renderLobbyLeaderboard(_flow) {
-    // Task 5 adds the visible leaderboard panel. This hook exists so the local run scene
-    // can update it without coupling Phaser code to markup details.
+  function renderLobbyLeaderboard(flow) {
+    const panel = document.getElementById("lobby-leaderboard");
+    if (!panel) {
+      return;
+    }
+    const entries = flow && flow.lobbyLeaderboard && Array.isArray(flow.lobbyLeaderboard.entries)
+      ? flow.lobbyLeaderboard.entries
+      : [];
+    panel.innerHTML = entries.slice(0, 6).map((entry) => (
+      '<div class="leaderboard-row">' +
+        '<strong>#' + escapeHtml(String(entry.rank || 1)) + '</strong>' +
+        '<span>' + escapeHtml(String(entry.displayName || entry.playerId)) +
+          '<br><small>' + escapeHtml(String(entry.status || "idle")) + '</small></span>' +
+        '<b>' + escapeHtml(String(entry.currentScore || 0)) + '</b>' +
+      '</div>'
+    )).join("");
   }
 
   function renderCompactHud(flow) {
     const entry = getLocalLeaderboardEntry(flow);
     document.getElementById("hud-height").textContent = "Height " + (entry ? entry.currentScore : 0);
+    document.getElementById("hud-current-score").textContent = "Score " + (entry ? entry.currentScore : 0);
+    document.getElementById("hud-best-score").textContent = "Best " + (entry ? entry.bestScore : 0);
     document.getElementById("hud-rank").textContent = "Rank " + (entry ? "#" + entry.rank : "--");
     document.getElementById("hud-players-left").textContent = "Players " + ((flow && flow.lobbyLeaderboard && flow.lobbyLeaderboard.entries.length) || 1);
+    renderLobbyLeaderboard(flow);
     connectionOverlay.textContent = state.errorMessage ? "Connection issue" : "Room " + state.roomId;
   }
 
@@ -728,5 +792,15 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
 
   function getErrorMessage(error) {
     return error && error.message ? error.message : String(error);
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    }[char]));
   }
 })();`;
