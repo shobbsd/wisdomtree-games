@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { PlatformSnapshot, PlayerInput, PlayerSnapshot, PlayerVerticalMotion, SessionSnapshot } from "../types.js";
+import { buildVisiblePlatformSnapshots } from "./platform-generation.js";
 
 const WORLD_MIN_X = 0;
 const WORLD_MAX_X = 1;
@@ -423,26 +424,19 @@ export class MultiplayerSession {
   }
 
   private getVisiblePlatforms(): PlatformSnapshot[] {
-    const highestPlayer = Math.max(
+    const maxPlayerHeight = Math.max(
       this.groundHeight + VISIBLE_PLATFORM_PADDING,
       ...[...this.players.values()].map((player) => player.height + VISIBLE_PLATFORM_PADDING),
     );
-    const firstIndex = Math.max(0, Math.floor((this.groundHeight - PLATFORM_BASE_HEIGHT) / PLATFORM_VERTICAL_SPACING));
-    const lastIndex = Math.ceil((highestPlayer - PLATFORM_BASE_HEIGHT) / PLATFORM_VERTICAL_SPACING);
-    const platforms: PlatformSnapshot[] = [];
 
-    for (let index = firstIndex; index <= lastIndex; index += 1) {
-      platforms.push({
-        id: `platform-${index}`,
-        height: round(PLATFORM_BASE_HEIGHT + index * PLATFORM_VERTICAL_SPACING),
-        centerX: round(platformCenterX(index)),
-        halfWidth: PLATFORM_HALF_WIDTH,
-        kind: "rooftop",
-        variant: "brick-parapet",
-      });
-    }
-
-    return platforms;
+    return buildVisiblePlatformSnapshots({
+      groundHeight: this.groundHeight,
+      maxPlayerHeight,
+      startHeight: PLATFORM_BASE_HEIGHT,
+      spacing: PLATFORM_VERTICAL_SPACING,
+      baseHalfWidth: PLATFORM_HALF_WIDTH,
+      viewPadding: VISIBLE_PLATFORM_PADDING,
+    });
   }
 }
 
@@ -464,11 +458,6 @@ function wrapUnit(value: number): number {
   }
 
   return value;
-}
-
-function platformCenterX(index: number): number {
-  const normalized = (Math.sin(index * 12.9898 + 78.233) * 43758.5453) % 1;
-  return 0.18 + Math.abs(normalized) * 0.64;
 }
 
 function isOnPlatform(x: number, platform: PlatformSnapshot): boolean {
