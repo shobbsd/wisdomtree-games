@@ -7,11 +7,15 @@ export interface PlayerInput {
 
 export type PlayerVerticalMotion = "grounded" | "jumping" | "falling";
 
+export type PlatformKind = "rooftop" | "scaffold" | "ledge" | "vent" | "plank";
+
 export interface PlatformSnapshot {
   id: string;
   height: number;
   centerX: number;
   halfWidth: number;
+  kind: PlatformKind;
+  variant: string;
 }
 
 export interface PlayerSnapshot {
@@ -21,13 +25,14 @@ export interface PlayerSnapshot {
   velocity: number;
   horizontalVelocity: number;
   horizontalIntent: number;
-  connected: boolean;
-  isEliminated: boolean;
   grounded: boolean;
   verticalMotion: PlayerVerticalMotion;
   lastPlatformId: string | null;
   lastBounceAtMs: number | null;
+  lastLandingAtMs: number | null;
+  connected: boolean;
   reconnectExpiresAtMs: number | null;
+  isEliminated: boolean;
   eliminationReason: "ground" | "disconnected" | null;
   lastInputSequence: number;
   survivalMs: number;

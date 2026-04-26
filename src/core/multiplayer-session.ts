@@ -390,6 +390,7 @@ export class MultiplayerSession {
       verticalMotion: player.verticalMotion,
       lastPlatformId: player.lastPlatformId,
       lastBounceAtMs: player.lastBounceAtMs,
+      lastLandingAtMs: player.lastBounceAtMs,
       reconnectExpiresAtMs: player.disconnectExpiresAtMs,
       eliminationReason: player.eliminationReason,
       lastInputSequence: player.lastInputSequence,
@@ -436,6 +437,8 @@ export class MultiplayerSession {
         height: round(PLATFORM_BASE_HEIGHT + index * PLATFORM_VERTICAL_SPACING),
         centerX: round(platformCenterX(index)),
         halfWidth: PLATFORM_HALF_WIDTH,
+        kind: "rooftop",
+        variant: "brick-parapet",
       });
     }
 
