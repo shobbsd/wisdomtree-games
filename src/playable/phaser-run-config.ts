@@ -23,6 +23,13 @@ export interface PhaserRunConfig {
   autoBounce: false;
 }
 
+export interface RunPlatformSpec {
+  centerX: number;
+  centerY: number;
+  width: number;
+  height: number;
+}
+
 export const PHASER_RUN_CONFIG: PhaserRunConfig = {
   worldWidthPx: 720,
   worldHeightPx: 720,
@@ -37,7 +44,7 @@ export const PHASER_RUN_CONFIG: PhaserRunConfig = {
   playerHeightPx: 46,
   platformWidthPx: 150,
   platformHeightPx: 18,
-  firstPlatformGapPx: 200,
+  firstPlatformGapPx: 130,
   firstPlatformReachMarginPx: 36,
   platformGapMinPx: 170,
   platformGapMaxPx: 240,
@@ -59,4 +66,36 @@ export function isFirstPlatformReachable(
   >,
 ): boolean {
   return computeMaxJumpRisePx(config) >= config.firstPlatformGapPx + config.firstPlatformReachMarginPx;
+}
+
+export function buildInitialRunPlatformSpecs(config: PhaserRunConfig, count = 80): RunPlatformSpec[] {
+  const startY = 660;
+  let y = startY;
+
+  return Array.from({ length: count }, (_, index) => {
+    const centerX =
+      index === 0
+        ? config.worldWidthPx / 2
+        : index === 1
+          ? config.worldWidthPx / 2 - 110
+          : 140 + ((index * 173) % 440);
+    const platform: RunPlatformSpec = {
+      centerX,
+      centerY: y,
+      width: config.platformWidthPx,
+      height: config.platformHeightPx,
+    };
+    y -=
+      index === 0
+        ? config.firstPlatformGapPx
+        : config.platformGapMinPx + ((index * 37) % (config.platformGapMaxPx - config.platformGapMinPx + 1));
+    return platform;
+  });
+}
+
+export function computePlayerSpawnCenterY(
+  config: Pick<PhaserRunConfig, "playerHeightPx">,
+  platform: Pick<RunPlatformSpec, "centerY" | "height">,
+): number {
+  return platform.centerY - platform.height / 2 - config.playerHeightPx / 2;
 }

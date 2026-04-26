@@ -1,4 +1,8 @@
-import { PHASER_RUN_CONFIG } from "./phaser-run-config.js";
+import {
+  PHASER_RUN_CONFIG,
+  buildInitialRunPlatformSpecs,
+  computePlayerSpawnCenterY,
+} from "./phaser-run-config.js";
 
 export interface BrowserControlState {
   keyboardLeftActive: boolean;
@@ -38,6 +42,11 @@ export function resolveDirectionalControlIntent(state: BrowserControlState): Bro
 }
 
 export function renderBrowserPlayableHtml(options: BrowserPlayableHtmlOptions): string {
+  const initialPlatforms = buildInitialRunPlatformSpecs(PHASER_RUN_CONFIG);
+  const playerSpawn = {
+    centerX: PHASER_RUN_CONFIG.worldWidthPx / 2,
+    centerY: computePlayerSpawnCenterY(PHASER_RUN_CONFIG, initialPlatforms[0]),
+  };
   const payload = JSON.stringify({
     renderer: {
       engine: "phaser",
@@ -49,6 +58,8 @@ export function renderBrowserPlayableHtml(options: BrowserPlayableHtmlOptions): 
     maxTicks: options.maxTicks,
     humanPlayerId: "you",
     runPhysics: PHASER_RUN_CONFIG,
+    initialPlatforms,
+    playerSpawn,
     playfield: {
       width: PLAYFIELD_CANVAS_WIDTH,
       height: PLAYFIELD_CANVAS_HEIGHT,
@@ -407,7 +418,14 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
         this.display.water = this.add.rectangle(360, 690, 760, 100, 0x0284c7, 0.88).setDepth(20);
         this.display.waterWave = this.add.graphics().setDepth(21);
 
-        const player = this.add.rectangle(360, 640, runConfig.playerWidthPx || 34, runConfig.playerHeightPx || 46, 0xf97316).setDepth(31);
+        const spawn = config.playerSpawn || {};
+        const player = this.add.rectangle(
+          Number(spawn.centerX) || 360,
+          Number(spawn.centerY) || 628,
+          runConfig.playerWidthPx || 34,
+          runConfig.playerHeightPx || 46,
+          0xf97316
+        ).setDepth(31);
         this.physics.add.existing(player);
         player.body.setCollideWorldBounds(true);
         player.body.setMaxVelocity(runConfig.maxVelocityX || 330, runConfig.maxFallVelocityY || 980);
@@ -554,19 +572,22 @@ const BROWSER_PLAYABLE_CLIENT_SCRIPT = String.raw`(() => {
 
   function buildInitialRunPlatforms(scene) {
     const runConfig = config.runPhysics || {};
-    const startY = 660;
-    const firstGap = Number(runConfig.firstPlatformGapPx) || 200;
-    const minGap = Number(runConfig.platformGapMinPx) || 170;
-    const maxGap = Number(runConfig.platformGapMaxPx) || 240;
-    let y = startY;
-    for (let index = 0; index < 80; index += 1) {
-      const centerX = 140 + ((index * 173) % 440);
-      const width = Number(runConfig.platformWidthPx) || 150;
-      const height = Number(runConfig.platformHeightPx) || 18;
-      const platform = scene.add.rectangle(centerX, y, width, height, 0x15803d).setDepth(10);
+    const fallbackPlatforms = [
+      {
+        centerX: 360,
+        centerY: 660,
+        width: Number(runConfig.platformWidthPx) || 150,
+        height: Number(runConfig.platformHeightPx) || 18
+      }
+    ];
+    const platformSpecs = Array.isArray(config.initialPlatforms) && config.initialPlatforms.length > 0
+      ? config.initialPlatforms
+      : fallbackPlatforms;
+    for (const spec of platformSpecs) {
+      const platform = scene.add.rectangle(spec.centerX, spec.centerY, spec.width, spec.height, 0x15803d).setDepth(10);
+      scene.physics.add.existing(platform, true);
       scene.display.platforms.push(platform);
       scene.display.platformsGroup.add(platform);
-      y -= index === 0 ? firstGap : minGap + ((index * 37) % (maxGap - minGap + 1));
     }
     scene.display.platformsGroup.refresh();
   }

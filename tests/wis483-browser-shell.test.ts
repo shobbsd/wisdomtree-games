@@ -86,6 +86,7 @@ describe("WIS-483 Phaser browser playable shell", () => {
     expect(html).toContain('"playfield":{"width":720,"height":720}');
     expect(html).toContain('"humanPlayerId":"you"');
     expect(html).toContain('"runPhysics"');
+    expect(html).toContain('"initialPlatforms"');
     expect(html).toContain('"scoreReportCadenceMs":250');
     expect(html).not.toContain('"botPlayerId"');
     expect(html).toContain("renderLobbyLeaderboard");
@@ -132,5 +133,6 @@ describe("WIS-483 Phaser browser playable shell", () => {
     expect(html).toContain("const PhaserGlobal = window.Phaser");
     expect(html).toContain("!PhaserGlobal || !PhaserGlobal.Scene");
     expect(html).toContain('state.rendererMode = "canvas-fallback"');
+    expect(html).toContain("scene.physics.add.existing(platform, true)");
   });
 });
