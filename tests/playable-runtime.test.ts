@@ -1,14 +1,39 @@
 import { describe, expect, it } from "vitest";
 
-import { chooseBotThrust, shouldCompleteRound } from "../src/playable/runtime-helpers";
-import type { PlayerSnapshot } from "../src/types";
+import { chooseBotIntent, shouldCompleteRound } from "../src/playable/runtime-helpers";
+import type { PlayerSnapshot, WorldSnapshot } from "../src/types";
 
 describe("playable runtime helpers", () => {
-  it("chooses upward thrust for low active players and eases off when safely above ground", () => {
-    expect(chooseBotThrust(player({ height: 1.2, velocity: -0.4 }), 1)).toBe(1);
-    expect(chooseBotThrust(player({ height: 4.5, velocity: 0.6 }), 1)).toBeLessThanOrEqual(0);
-    expect(chooseBotThrust(player({ height: 1.2, isEliminated: true }), 1)).toBe(0);
-    expect(chooseBotThrust(player({ height: 1.2, connected: false }), 1)).toBe(0);
+  it("presses jump from grounded platform contact toward the next platform", () => {
+    expect(
+      chooseBotIntent(
+        player({ x: 0.2, height: 2, grounded: true, verticalMotion: "grounded", lastPlatformId: "platform-0" }),
+        world({
+          platforms: [
+            platform({ id: "platform-0", height: 2, centerX: 0.2 }),
+            platform({ id: "platform-2", height: 4, centerX: 0.75 }),
+            platform({ id: "platform-3", height: 6, centerX: 0.1 })
+          ]
+        })
+      )
+    ).toEqual({ thrust: 0, horizontal: 1, jumpPressed: true });
+  });
+
+  it("does not press jump while airborne but still aims horizontally", () => {
+    expect(
+      chooseBotIntent(
+        player({ x: 0.8, height: 2.5, grounded: false, verticalMotion: "falling" }),
+        world({ platforms: [platform({ id: "platform-1", height: 4, centerX: 0.2 })] })
+      )
+    ).toEqual({ thrust: 0, horizontal: -1, jumpPressed: false });
+  });
+
+  it("idles eliminated and disconnected players", () => {
+    const expectedIdle = { thrust: 0, horizontal: 0, jumpPressed: false };
+
+    expect(chooseBotIntent(player({ isEliminated: true }), world())).toEqual(expectedIdle);
+    expect(chooseBotIntent(player({ connected: false }), world())).toEqual(expectedIdle);
+    expect(chooseBotIntent(undefined, world())).toEqual(expectedIdle);
   });
 
   it("completes when all players are eliminated or the max tick count is reached", () => {
@@ -36,10 +61,34 @@ function player(overrides: Partial<PlayerSnapshot> = {}): PlayerSnapshot {
     verticalMotion: "falling",
     lastPlatformId: null,
     lastBounceAtMs: null,
+    lastLandingAtMs: null,
     reconnectExpiresAtMs: null,
     eliminationReason: null,
     lastInputSequence: 0,
     survivalMs: 0,
+    ...overrides,
+  };
+}
+
+function world(overrides: Partial<WorldSnapshot> = {}): WorldSnapshot {
+  return {
+    tick: 0,
+    groundHeight: 1,
+    groundRiseSpeed: 0,
+    platforms: [],
+    stateHash: "state",
+    ...overrides,
+  };
+}
+
+function platform(overrides: Partial<WorldSnapshot["platforms"][number]> = {}): WorldSnapshot["platforms"][number] {
+  return {
+    id: "platform-1",
+    height: 4,
+    centerX: 0.5,
+    halfWidth: 0.18,
+    kind: "rooftop",
+    variant: "default",
     ...overrides,
   };
 }

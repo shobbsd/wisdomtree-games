@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  PHASER_CHALLENGE_ZONES,
   PHASER_RUN_CONFIG,
   buildInitialRunPlatformSpecs,
   computePlayerSpawnCenterY,
   computeMaxJumpRisePx,
   isFirstPlatformReachable,
+  resolveChallengeZoneForHeight,
 } from "../src/playable/phaser-run-config";
 
 describe("Phaser run physics tuning", () => {
@@ -60,5 +62,68 @@ describe("Phaser run physics tuning", () => {
     const scoreRequiredToStand = 660 - standCenterY;
 
     expect(scoreRequiredToStand).toBeLessThanOrEqual(170);
+  });
+
+  it("defines authored challenge zones with escalating water pressure", () => {
+    expect(PHASER_CHALLENGE_ZONES.map((zone) => zone.id)).toEqual([
+      "rooftops",
+      "billboards",
+      "cranes",
+      "stormline",
+    ]);
+
+    expect(resolveChallengeZoneForHeight(0).id).toBe("rooftops");
+    expect(resolveChallengeZoneForHeight(700).id).toBe("billboards");
+    expect(resolveChallengeZoneForHeight(1_650).id).toBe("cranes");
+    expect(resolveChallengeZoneForHeight(2_800).id).toBe("stormline");
+
+    expect(resolveChallengeZoneForHeight(0).waterPressureMultiplier).toBeLessThan(
+      resolveChallengeZoneForHeight(2_800).waterPressureMultiplier,
+    );
+  });
+
+  it("generates stable, moving, and cracked platforms across height bands", () => {
+    const platforms = buildInitialRunPlatformSpecs(PHASER_RUN_CONFIG, 48);
+
+    expect(platforms[0]).toMatchObject({
+      kind: "stable",
+      zoneId: "rooftops",
+      movement: null,
+    });
+    expect(platforms.slice(1).some((platform) => platform.kind === "moving")).toBe(true);
+    expect(platforms.slice(1).some((platform) => platform.kind === "cracked")).toBe(true);
+    expect(platforms.some((platform) => platform.zoneId === "billboards")).toBe(true);
+    expect(platforms.some((platform) => platform.zoneId === "cranes")).toBe(true);
+  });
+
+  it("adds spike hazards only after the opening zone and escalates them in later bands", () => {
+    const platforms = buildInitialRunPlatformSpecs(PHASER_RUN_CONFIG, 80);
+    const openingPlatforms = platforms.filter((platform) => platform.zoneId === "rooftops");
+    const spikePlatforms = platforms.filter((platform) => platform.hazard?.kind === "spikes");
+
+    expect(openingPlatforms.every((platform) => platform.hazard === null)).toBe(true);
+    expect(spikePlatforms.length).toBeGreaterThanOrEqual(4);
+    expect(spikePlatforms.every((platform) => platform.zoneId !== "rooftops")).toBe(true);
+    expect(spikePlatforms.some((platform) => platform.zoneId === "billboards")).toBe(true);
+    expect(spikePlatforms.some((platform) => platform.zoneId === "cranes")).toBe(true);
+    expect(spikePlatforms.some((platform) => platform.zoneId === "stormline")).toBe(true);
+    expect(spikePlatforms.every((platform) => Math.abs(platform.hazard?.offsetX ?? 0) > 12)).toBe(true);
+    expect(spikePlatforms.every((platform) => (platform.hazard?.width ?? 0) <= platform.width * 0.5)).toBe(true);
+  });
+
+  it("narrows platforms and increases spacing in later precision zones", () => {
+    const platforms = buildInitialRunPlatformSpecs(PHASER_RUN_CONFIG, 60);
+    const rooftops = platforms.filter((platform) => platform.zoneId === "rooftops");
+    const stormline = platforms.filter((platform) => platform.zoneId === "stormline");
+
+    expect(Math.min(...stormline.map((platform) => platform.width))).toBeLessThan(
+      Math.min(...rooftops.map((platform) => platform.width)),
+    );
+
+    const gaps = platforms.slice(1).map((platform, index) => platforms[index].centerY - platform.centerY);
+    const earlyGaps = gaps.slice(0, 8);
+    const lateGaps = gaps.slice(-8);
+
+    expect(Math.max(...lateGaps)).toBeGreaterThan(Math.max(...earlyGaps));
   });
 });

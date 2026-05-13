@@ -23,12 +23,98 @@ export interface PhaserRunConfig {
   autoBounce: false;
 }
 
+export type ChallengeZoneId = "rooftops" | "billboards" | "cranes" | "stormline";
+
+export type ChallengePlatformKind = "stable" | "moving" | "cracked" | "spring";
+
+export interface ChallengePlatformMovement {
+  axis: "x";
+  amplitudePx: number;
+  periodMs: number;
+  phase: number;
+}
+
+export interface ChallengePlatformHazard {
+  kind: "spikes";
+  offsetX: number;
+  width: number;
+  height: number;
+}
+
+export interface ChallengeZoneSpec {
+  id: ChallengeZoneId;
+  label: string;
+  startsAtHeightPx: number;
+  platformWidthPx: number;
+  platformGapMinPx: number;
+  platformGapMaxPx: number;
+  waterPressureMultiplier: number;
+  movingPlatformEvery: number | null;
+  crackedPlatformEvery: number | null;
+  spikePlatformEvery: number | null;
+}
+
 export interface RunPlatformSpec {
   centerX: number;
   centerY: number;
   width: number;
   height: number;
+  kind: ChallengePlatformKind;
+  zoneId: ChallengeZoneId;
+  movement: ChallengePlatformMovement | null;
+  hazard: ChallengePlatformHazard | null;
 }
+
+export const PHASER_CHALLENGE_ZONES: ChallengeZoneSpec[] = [
+  {
+    id: "rooftops",
+    label: "Rooftops",
+    startsAtHeightPx: 0,
+    platformWidthPx: 150,
+    platformGapMinPx: 150,
+    platformGapMaxPx: 218,
+    waterPressureMultiplier: 1,
+    movingPlatformEvery: null,
+    crackedPlatformEvery: null,
+    spikePlatformEvery: null,
+  },
+  {
+    id: "billboards",
+    label: "Billboards",
+    startsAtHeightPx: 620,
+    platformWidthPx: 132,
+    platformGapMinPx: 174,
+    platformGapMaxPx: 238,
+    waterPressureMultiplier: 1.25,
+    movingPlatformEvery: 5,
+    crackedPlatformEvery: 7,
+    spikePlatformEvery: 5,
+  },
+  {
+    id: "cranes",
+    label: "Cranes",
+    startsAtHeightPx: 1_420,
+    platformWidthPx: 116,
+    platformGapMinPx: 194,
+    platformGapMaxPx: 258,
+    waterPressureMultiplier: 1.55,
+    movingPlatformEvery: 4,
+    crackedPlatformEvery: 6,
+    spikePlatformEvery: 5,
+  },
+  {
+    id: "stormline",
+    label: "Stormline",
+    startsAtHeightPx: 2_500,
+    platformWidthPx: 96,
+    platformGapMinPx: 212,
+    platformGapMaxPx: 276,
+    waterPressureMultiplier: 1.9,
+    movingPlatformEvery: 3,
+    crackedPlatformEvery: 5,
+    spikePlatformEvery: 4,
+  },
+];
 
 export const PHASER_RUN_CONFIG: PhaserRunConfig = {
   worldWidthPx: 720,
@@ -55,6 +141,13 @@ export const PHASER_RUN_CONFIG: PhaserRunConfig = {
   autoBounce: false,
 };
 
+export function resolveChallengeZoneForHeight(heightPx: number): ChallengeZoneSpec {
+  const normalizedHeight = Math.max(0, Math.floor(heightPx));
+  return [...PHASER_CHALLENGE_ZONES]
+    .reverse()
+    .find((zone) => normalizedHeight >= zone.startsAtHeightPx) ?? PHASER_CHALLENGE_ZONES[0];
+}
+
 export function computeMaxJumpRisePx(config: Pick<PhaserRunConfig, "jumpVelocityY" | "gravityY">): number {
   return (config.jumpVelocityY * config.jumpVelocityY) / (2 * config.gravityY);
 }
@@ -73,24 +166,77 @@ export function buildInitialRunPlatformSpecs(config: PhaserRunConfig, count = 80
   let y = startY;
 
   return Array.from({ length: count }, (_, index) => {
+    const heightPx = Math.max(0, startY - y);
+    const zone = resolveChallengeZoneForHeight(heightPx);
     const centerX =
       index === 0
         ? config.worldWidthPx / 2
         : index === 1
           ? config.worldWidthPx / 2 - 110
-          : 140 + ((index * 173) % 440);
+          : clampPlatformCenterX(140 + ((index * 173) % 440), zone.platformWidthPx, config.worldWidthPx);
+    const kind = resolvePlatformKind(index, zone);
     const platform: RunPlatformSpec = {
       centerX,
       centerY: y,
-      width: config.platformWidthPx,
+      width: index === 0 ? config.platformWidthPx : zone.platformWidthPx,
       height: config.platformHeightPx,
+      kind,
+      zoneId: zone.id,
+      movement: kind === "moving" ? buildPlatformMovement(index, zone) : null,
+      hazard: buildPlatformHazard(index, zone),
     };
     y -=
       index === 0
         ? config.firstPlatformGapPx
-        : config.platformGapMinPx + ((index * 37) % (config.platformGapMaxPx - config.platformGapMinPx + 1));
+        : zone.platformGapMinPx + ((index * 37) % (zone.platformGapMaxPx - zone.platformGapMinPx + 1));
     return platform;
   });
+}
+
+function buildPlatformHazard(index: number, zone: ChallengeZoneSpec): ChallengePlatformHazard | null {
+  if (index === 0 || zone.spikePlatformEvery === null || index % zone.spikePlatformEvery !== 0) {
+    return null;
+  }
+
+  const side = index % 2 === 0 ? -1 : 1;
+  const width = Math.min(38, Math.max(28, zone.platformWidthPx * 0.32));
+  return {
+    kind: "spikes",
+    offsetX: side * Math.max(22, zone.platformWidthPx * 0.26),
+    width,
+    height: 22,
+  };
+}
+
+function resolvePlatformKind(index: number, zone: ChallengeZoneSpec): ChallengePlatformKind {
+  if (index === 0) {
+    return "stable";
+  }
+
+  if (zone.crackedPlatformEvery !== null && index % zone.crackedPlatformEvery === 0) {
+    return "cracked";
+  }
+
+  if (zone.movingPlatformEvery !== null && index % zone.movingPlatformEvery === 0) {
+    return "moving";
+  }
+
+  return "stable";
+}
+
+function buildPlatformMovement(index: number, zone: ChallengeZoneSpec): ChallengePlatformMovement {
+  const zoneIndex = PHASER_CHALLENGE_ZONES.findIndex((candidate) => candidate.id === zone.id);
+  return {
+    axis: "x",
+    amplitudePx: 34 + zoneIndex * 10,
+    periodMs: Math.max(1_700, 3_200 - zoneIndex * 360),
+    phase: (index % 8) * 0.55,
+  };
+}
+
+function clampPlatformCenterX(centerX: number, width: number, worldWidth: number): number {
+  const halfWidth = width / 2;
+  return Math.max(halfWidth + 18, Math.min(worldWidth - halfWidth - 18, centerX));
 }
 
 export function computePlayerSpawnCenterY(

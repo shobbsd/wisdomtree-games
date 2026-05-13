@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -8,6 +9,20 @@ interface HttpRoomTransportOptions {
   sessions: SessionManager;
   host?: string;
   port?: number;
+  authTokenSecret?: string;
+  authTokenTtlMs?: number;
+  now?: () => number;
+}
+
+interface HttpRoomTransportStartOptions {
+  host?: string;
+  port?: number;
+}
+
+interface HttpRoomTransportStartResult {
+  host: string;
+  port: number;
+  url: string;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -17,9 +32,13 @@ let roomCounter = 0;
 export class HttpRoomTransport {
   private readonly sessions: SessionManager;
 
-  private readonly host: string;
+  private host: string;
 
-  private readonly port: number;
+  private port: number;
+
+  private readonly authTokenSecret: string | null;
+
+  private readonly authTokenTtlMs: number;
 
   private server: Server | null = null;
 
@@ -29,9 +48,11 @@ export class HttpRoomTransport {
     this.sessions = options.sessions;
     this.host = options.host ?? "127.0.0.1";
     this.port = options.port ?? 0;
+    this.authTokenSecret = options.authTokenSecret ?? null;
+    this.authTokenTtlMs = options.authTokenTtlMs ?? 60 * 60 * 1000;
   }
 
-  get baseUrl(): string {
+  baseUrl(): string {
     if (!this.currentBaseUrl) {
       throw new Error("HttpRoomTransport has not started");
     }
@@ -39,11 +60,18 @@ export class HttpRoomTransport {
     return this.currentBaseUrl;
   }
 
-  async start(): Promise<void> {
+  async start(options: HttpRoomTransportStartOptions = {}): Promise<HttpRoomTransportStartResult> {
     if (this.server) {
-      return;
+      const address = this.server.address() as AddressInfo;
+      return {
+        host: this.host,
+        port: address.port,
+        url: this.baseUrl(),
+      };
     }
 
+    const host = options.host ?? this.host;
+    const port = options.port ?? this.port;
     const server = createServer((request, response) => {
       void this.handleRequest(request, response);
     });
@@ -65,7 +93,7 @@ export class HttpRoomTransport {
 
         server.once("error", onError);
         server.once("listening", onListening);
-        server.listen(this.port, this.host);
+        server.listen(port, host);
       });
     } catch (error) {
       this.server = null;
@@ -75,7 +103,14 @@ export class HttpRoomTransport {
 
     this.server = server;
     const address = server.address() as AddressInfo;
-    this.currentBaseUrl = `http://${this.host}:${address.port}`;
+    this.host = host;
+    this.port = address.port;
+    this.currentBaseUrl = `http://${host}:${address.port}`;
+    return {
+      host,
+      port: address.port,
+      url: this.currentBaseUrl,
+    };
   }
 
   async stop(): Promise<void> {
@@ -196,6 +231,7 @@ export class HttpRoomTransport {
     respondJson(response, 201, {
       roomId,
       playerId,
+      ...this.buildAuthTokenFields(roomId, playerId, nowMs),
       snapshot,
       flowState: this.sessions.getRoomFlowState(roomId),
       sync: syncAnchor(snapshot),
@@ -303,6 +339,29 @@ export class HttpRoomTransport {
       ...this.sessions.getRoomFlowState(roomId),
       sync: syncAnchor(snapshot),
     });
+  }
+
+  private buildAuthTokenFields(roomId: string, playerId: string, nowMs: number): JsonRecord {
+    if (!this.authTokenSecret) {
+      return {};
+    }
+
+    const expiresAtMs = nowMs + this.authTokenTtlMs;
+    const payload = {
+      v: 1,
+      sid: roomId,
+      pid: playerId,
+      exp: expiresAtMs,
+    };
+    const payloadSegment = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    const signatureSegment = createHmac("sha256", this.authTokenSecret)
+      .update(payloadSegment)
+      .digest("base64url");
+
+    return {
+      authToken: `${payloadSegment}.${signatureSegment}`,
+      authTokenExpiresAtMs: expiresAtMs,
+    };
   }
 }
 

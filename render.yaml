@@ -1,0 +1,26 @@
+services:
+  - name: wisdomtree-game-api
+    type: pserv
+    runtime: node
+    plan: starter
+    region: ohio
+    buildCommand: npm ci && npm run build
+    startCommand: UAT_HTTP_HOST=0.0.0.0 UAT_HTTP_PORT=10000 npm run start:api
+    envVars:
+      - key: UAT_AUTH_TOKEN_SECRET
+        generateValue: true
+
+  - name: wisdomtree-game-shell
+    type: web
+    runtime: node
+    plan: starter
+    region: ohio
+    buildCommand: npm ci && npm run build
+    startCommand: PLAYABLE_HOST=0.0.0.0 PLAYABLE_BROWSER_PORT=$PORT PLAYABLE_TRANSPORT_BASE_URL=/transport npm run start:shell
+    healthCheckPath: /health
+    envVars:
+      - key: PLAYABLE_TRANSPORT_PROXY_TARGET
+        fromService:
+          name: wisdomtree-game-api
+          type: pserv
+          property: hostport

@@ -1,0 +1,91 @@
+<h2>Which Visual Direction Should The Better Design Use?</h2>
+<p class="subtitle">You chose precision run + manual jump. The game should visually support that: readable landings, clear hazards, and a stronger sense of motion.</p>
+
+<div class="cards">
+  <div class="card" data-choice="a" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <svg viewBox="0 0 320 210" width="100%" height="210" role="img" aria-label="Clean adventure sky preview">
+        <defs>
+          <linearGradient id="skyA" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#6fc8ff"/>
+            <stop offset="0.64" stop-color="#d8f4ff"/>
+            <stop offset="1" stop-color="#f7fdff"/>
+          </linearGradient>
+        </defs>
+        <rect width="320" height="210" fill="url(#skyA)"/>
+        <circle cx="246" cy="42" r="22" fill="#ffe082"/>
+        <ellipse cx="74" cy="58" rx="34" ry="12" fill="#ffffff" opacity="0.88"/>
+        <ellipse cx="103" cy="76" rx="48" ry="14" fill="#ffffff" opacity="0.76"/>
+        <rect x="28" y="160" width="104" height="18" rx="9" fill="#28b463"/>
+        <rect x="24" y="151" width="112" height="14" rx="7" fill="#60d87d"/>
+        <rect x="184" y="98" width="96" height="18" rx="9" fill="#28b463"/>
+        <rect x="180" y="89" width="104" height="14" rx="7" fill="#60d87d"/>
+        <path d="M0 188 C60 178 96 197 150 187 C214 174 250 190 320 178 V210 H0 Z" fill="#1e9bd7"/>
+        <rect x="74" y="116" width="28" height="42" rx="12" fill="#ff9e2f" stroke="#123047" stroke-width="4"/>
+        <circle cx="88" cy="108" r="17" fill="#ffbf58" stroke="#123047" stroke-width="4"/>
+      </svg>
+    </div>
+    <div class="card-body">
+      <h3>A. Clean Adventure Sky</h3>
+      <p>Bright, readable, friendly. Best for laptop playtesting because platforms, player, and water are immediately clear.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="b" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <svg viewBox="0 0 320 210" width="100%" height="210" role="img" aria-label="City rooftop runner preview">
+        <defs>
+          <linearGradient id="skyB" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#91d9ff"/>
+            <stop offset="1" stop-color="#f0fbff"/>
+          </linearGradient>
+        </defs>
+        <rect width="320" height="210" fill="url(#skyB)"/>
+        <rect x="0" y="126" width="46" height="84" fill="#b9d4e5"/>
+        <rect x="52" y="104" width="56" height="106" fill="#95b9d0"/>
+        <rect x="244" y="116" width="76" height="94" fill="#abc9db"/>
+        <rect x="34" y="164" width="100" height="16" rx="3" fill="#52677a"/>
+        <rect x="178" y="105" width="98" height="16" rx="3" fill="#52677a"/>
+        <rect x="72" y="124" width="16" height="34" rx="5" fill="#ff7043" stroke="#172033" stroke-width="4"/>
+        <circle cx="80" cy="116" r="14" fill="#ffcc80" stroke="#172033" stroke-width="4"/>
+        <path d="M0 190 H320 V210 H0 Z" fill="#0e7fb4"/>
+      </svg>
+    </div>
+    <div class="card-body">
+      <h3>B. City Rooftop Climb</h3>
+      <p>More grounded and precision-focused. Ledges become rooftops/scaffolds, with stronger parallax and a clear vertical chase feel.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="c" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <svg viewBox="0 0 320 210" width="100%" height="210" role="img" aria-label="Mystic neon climb preview">
+        <defs>
+          <linearGradient id="skyC" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#102047"/>
+            <stop offset="1" stop-color="#263b78"/>
+          </linearGradient>
+        </defs>
+        <rect width="320" height="210" fill="url(#skyC)"/>
+        <circle cx="246" cy="44" r="24" fill="#b8f7ff" opacity="0.9"/>
+        <circle cx="70" cy="58" r="2" fill="#fff"/>
+        <circle cx="132" cy="34" r="2" fill="#fff"/>
+        <circle cx="198" cy="74" r="2" fill="#fff"/>
+        <rect x="26" y="158" width="104" height="16" rx="8" fill="#26ffd4" opacity="0.82"/>
+        <rect x="184" y="98" width="96" height="16" rx="8" fill="#f76cff" opacity="0.8"/>
+        <rect x="84" y="118" width="25" height="39" rx="10" fill="#ffd166" stroke="#0d1024" stroke-width="4"/>
+        <circle cx="96" cy="110" r="16" fill="#ff8bd1" stroke="#0d1024" stroke-width="4"/>
+        <path d="M0 186 C80 170 142 197 220 178 C260 168 292 178 320 170 V210 H0 Z" fill="#182250"/>
+      </svg>
+    </div>
+    <div class="card-body">
+      <h3>C. Mystic Neon Climb</h3>
+      <p>More dramatic and game-like. Strong contrast and energy, but it needs careful tuning so platforms stay readable.</p>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h3>Recommendation</h3>
+  <p>For the next pass I recommend <strong>B. City Rooftop Climb</strong> if you want precision movement to feel natural. Rooftops and ledges make manual jumping easier to understand than floating grass platforms.</p>
+</div>

@@ -98,6 +98,45 @@ describe("WIS-483 Phaser browser playable shell", () => {
     expect(html).not.toContain("<table");
   });
 
+  it("renders a viewport-safe square playfield shell", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "viewport-room",
+      transportBaseUrl: "http://127.0.0.1:7777",
+      tickMs: 120,
+      maxTicks: 220,
+    });
+
+    expect(html).toContain("height: 100dvh;");
+    expect(html).toContain("width: min(calc(100vw - 24px), calc(100dvh - 24px), 920px);");
+    expect(html).toContain("aspect-ratio: 1 / 1;");
+    expect(html).toContain("max-height: calc(100dvh - 24px);");
+    expect(html).toContain("id=\"control-state-strip\"");
+    expect(html).toContain("id=\"dev-status\"");
+  });
+
+  it("renders lobby and placement change affordances", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "lobby-room",
+      transportBaseUrl: "http://127.0.0.1:7777",
+      tickMs: 120,
+      maxTicks: 220,
+    });
+
+    expect(html).toContain('id="lobby-overlay"');
+    expect(html).toContain('id="lobby-room-code"');
+    expect(html).toContain('id="player-name-input"');
+    expect(html).toContain('id="copy-room-link-button"');
+    expect(html).toContain('id="start-run-button"');
+    expect(html).toContain('id="placement-toast"');
+    expect(html).toContain("resolveRoomId");
+    expect(html).toContain("startLocalRun");
+    expect(html).toContain("announcePlaceChange");
+    expect(html).toContain("runActive: false");
+    expect(html).not.toContain('roomId: config.roomId + "-" + Date.now().toString(36)');
+  });
+
   it("embeds authoritative transport route strings and renderer helper names", () => {
     const html = renderBrowserPlayableHtml({
       title: "Cartoon Sky Browser Playable",
@@ -126,6 +165,10 @@ describe("WIS-483 Phaser browser playable shell", () => {
       "renderLocalRunner",
       "renderLobbyLeaderboard",
       "renderCompactHud",
+      "applyChallengePlatformMotion",
+      "handleCrackedPlatformContact",
+      "resolveWaterPressureMultiplier",
+      "announceZoneChange",
     ]) {
       expect(html).toContain(helper);
     }
@@ -134,5 +177,86 @@ describe("WIS-483 Phaser browser playable shell", () => {
     expect(html).toContain("!PhaserGlobal || !PhaserGlobal.Scene");
     expect(html).toContain('state.rendererMode = "canvas-fallback"');
     expect(html).toContain("scene.physics.add.existing(platform, true)");
+  });
+
+  it("embeds challenge platform metadata and runtime mechanics", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "challenge-room",
+      transportBaseUrl: "http://127.0.0.1:8888",
+      tickMs: 100,
+      maxTicks: 300,
+    });
+
+    expect(html).toContain('"zoneId":"billboards"');
+    expect(html).toContain('"zoneId":"cranes"');
+    expect(html).toContain('"kind":"moving"');
+    expect(html).toContain('"kind":"cracked"');
+    expect(html).toContain('"movement":{"axis":"x"');
+    expect(html).toContain("challengePlatforms");
+    expect(html).toContain("crackedAtMs");
+    expect(html).toContain("waterPressurePx");
+    expect(html).toContain("You reached ");
+  });
+
+  it("loads and renders the Kenney sprite asset pack", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "sprite-room",
+      transportBaseUrl: "http://127.0.0.1:8888",
+      tickMs: 100,
+      maxTicks: 300,
+    });
+
+    expect(html).toContain('"assetPack"');
+    expect(html).toContain('"name":"Kenney New Platformer Pack"');
+    expect(html).toContain('"license":"CC0"');
+    expect(html).toContain('"sourceUrl":"https://opengameart.org/content/new-platformer-pack"');
+    expect(html).toContain('"/assets/kenney/new-platformer-pack/player/character_green_idle.png"');
+    expect(html).toContain('"/assets/kenney/new-platformer-pack/terrain/terrain_grass_horizontal_middle.png"');
+    expect(html).toContain('"/assets/kenney/new-platformer-pack/terrain/terrain_stone_horizontal_middle.png"');
+    expect(html).toContain('"/assets/kenney/new-platformer-pack/terrain/terrain_dirt_horizontal_middle.png"');
+    expect(html).toContain('"/assets/kenney/new-platformer-pack/hazard/spikes.png"');
+    expect(html).toContain('"/assets/kenney/new-platformer-pack/hazard/water_top.png"');
+    expect(html).toContain("preloadKenneyAssetPack");
+    expect(html).toContain("createKenneyPlatformVisuals");
+    expect(html).toContain("updateKenneyPlayerSprite");
+    expect(html).toContain("setTexture(resolveKenneyPlayerTexture");
+    expect(html).toContain("scene.add.tileSprite");
+  });
+
+  it("renders escalating spike hazards and ends runs when the player overlaps one", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "spike-room",
+      transportBaseUrl: "http://127.0.0.1:8888",
+      tickMs: 100,
+      maxTicks: 300,
+    });
+
+    expect(html).toContain('"hazard":{"kind":"spikes"');
+    expect(html).toContain("hazardsGroup");
+    expect(html).toContain("createKenneySpikeHazard");
+    expect(html).toContain("moveKenneySpikeHazard");
+    expect(html).toContain("this.physics.add.overlap(player, this.display.hazardsGroup");
+    expect(html).toContain('endLocalRun(this, "spikes")');
+    expect(html).toContain("Spike trap");
+  });
+
+  it("replays in-place so the same player keeps accumulating best score", () => {
+    const html = renderBrowserPlayableHtml({
+      title: "Cartoon Sky Browser Playable",
+      roomId: "replay-room",
+      transportBaseUrl: "http://127.0.0.1:8888",
+      tickMs: 100,
+      maxTicks: 300,
+    });
+
+    expect(html).toContain('id="replay-button"');
+    expect(html).toContain("restartLocalRun");
+    expect(html).toContain('replayButton.addEventListener("click", () => {');
+    expect(html).toContain("void restartLocalRun();");
+    expect(html).toContain('await reportRunState("running", 0');
+    expect(html).not.toContain("window.location.reload()");
   });
 });
